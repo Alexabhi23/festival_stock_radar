@@ -550,12 +550,23 @@ async def recommend(request: RecommendRequest) -> RecommendResponse:
     candidates = build_candidates(request.scan, festival)
     notes: list[str] = []
 
+    # No shelf data means no honest recommendation. Without a scan we have never
+    # seen this shop's shelf, so calling every festival item "Missing" would be
+    # inventing a fact. Ask for the photo instead.
+    if not request.scan:
+        return RecommendResponse(
+            source="rules",
+            festival=_festival_info(festival, today),
+            notes=["Scan your shelf first. Then we can tell you what is missing."],
+        )
+
     if not candidates:
         return RecommendResponse(
             source="rules",
             festival=_festival_info(festival, today),
             notes=[
-                "Nothing to recommend yet — scan your shelf first.",
+                "We could not match anything on your shelf to the catalog.",
+                "Try a closer, brighter photo.",
             ],
         )
 

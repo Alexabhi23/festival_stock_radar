@@ -23,6 +23,7 @@ from fastapi.responses import JSONResponse
 import catalog
 from config import settings
 from models import HealthResponse
+from routes import order as order_routes
 from routes import recommend as recommend_routes
 from routes import scan as scan_routes
 VERSION = "1.0.0"
@@ -66,6 +67,7 @@ app.add_middleware(
 
 app.include_router(scan_routes.router)
 app.include_router(recommend_routes.router)
+app.include_router(order_routes.router)
 
 
 @app.exception_handler(Exception)

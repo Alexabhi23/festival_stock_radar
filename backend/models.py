@@ -168,12 +168,22 @@ class RecommendResponse(BaseModel):
 # Order API
 # ---------------------------------------------------------------------------
 class OrderLineIn(BaseModel):
+    """
+    One row as the shopkeeper left it after editing the table.
+
+    Only qty, buy and sell are editable. `have` and `target` come back from
+    /recommend unchanged so the server can recompute the status chip itself
+    instead of trusting whatever the browser sends.
+    """
+
     item: str
     catalog_id: Optional[str] = None
     category: Optional[str] = None
     qty: int = Field(default=0, ge=0, le=99999)
     buy: float = Field(default=0, ge=0, le=10_000_000)
     sell: float = Field(default=0, ge=0, le=10_000_000)
+    have: Optional[int] = Field(default=None, ge=0, le=99999)
+    target: Optional[int] = Field(default=None, ge=0, le=99999)
 
 
 class OrderRequest(BaseModel):

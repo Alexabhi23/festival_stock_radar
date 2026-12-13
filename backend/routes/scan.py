@@ -227,7 +227,7 @@ async def scan_shelf(
     if not mime_type.startswith("image/"):
         raise HTTPException(status_code=415, detail="Please upload a photo (JPG or PNG).")
 
-    token = _bearer(authorization)
+    token = db.bearer_token(authorization)
 
     payload, attempts, error = await _vision_with_retry(content, mime_type)
 
@@ -308,7 +308,7 @@ async def list_scans(
     limit: int = Query(default=20, ge=1, le=50),
     authorization: Optional[str] = Header(default=None),
 ) -> list[ScanHistoryEntry]:
-    token = _bearer(authorization)
+    token = db.bearer_token(authorization)
     if not token or not settings.has_supabase:
         return []
 
@@ -345,12 +345,3 @@ async def demo_scan() -> ScanResponse:
         unmatched=unmatched,
         note=demo.get("label") or "Demo shelf",
     )
-
-
-def _bearer(authorization: Optional[str]) -> Optional[str]:
-    if not authorization:
-        return None
-    scheme, _, token = authorization.partition(" ")
-    if scheme.lower() != "bearer" or not token.strip():
-        return None
-    return token.strip()

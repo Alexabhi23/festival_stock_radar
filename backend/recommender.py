@@ -100,6 +100,20 @@ class Candidate:
         return max(0, self.target - self.have)
 
 
+def aggregate_scan(scan: list[ScanLine]) -> dict[str, int]:
+    """Resolve each scan line to a catalog id and sum quantities per item."""
+    known = catalog.by_id()
+    totals: dict[str, int] = {}
+    for line in scan:
+        item = known.get(line.catalog_id) if line.catalog_id else None
+        if item is None:
+            item, _ = catalog.match_item(line.catalog_name or line.item)
+        if item is None:
+            continue
+        totals[item.id] = totals.get(item.id, 0) + max(0, line.qty)
+    return totals
+
+
 def build_candidates(
     scan: list[ScanLine], festival: Optional[catalog.Festival]
 ) -> list[Candidate]:
@@ -110,24 +124,14 @@ def build_candidates(
          the "Missing" rows, and the reason this app exists.
     """
     known = catalog.by_id()
-    seen: dict[str, Candidate] = {}
-
-    for line in scan:
-        item = known.get(line.catalog_id) if line.catalog_id else None
-        if item is None:
-            item, _ = catalog.match_item(line.catalog_name or line.item)
-        if item is None:
-            continue
-
-        if item.id in seen:
-            seen[item.id].have += max(0, line.qty)
-            continue
-
-        seen[item.id] = Candidate(
-            item=item,
-            have=max(0, line.qty),
-            target=catalog.target_units(item, festival),
+    seen: dict[str, Candidate] = {
+        cat_id: Candidate(
+            item=known[cat_id],
+            have=have,
+            target=catalog.target_units(known[cat_id], festival),
         )
+        for cat_id, have in aggregate_scan(scan).items()
+    }
 
     extras: list[Candidate] = []
     if festival:
@@ -183,7 +187,7 @@ def _order_reason(candidate: Candidate, festival, today: Date) -> str:
     return f"Only {candidate.have} left. {when}Keep {candidate.target}."
 
 
-def _skip_reason(candidate: Candidate, festival, today: Date) -> str:
+def _skip_reason(candidate: Candidate) -> str:
     if candidate.status == "Overstock":
         return f"You have {candidate.have}. More than enough — do not buy more."
     if candidate.have < candidate.target:
@@ -213,7 +217,7 @@ def _rules_plan(
             skip.append(
                 {
                     "catalog_id": candidate.item.id,
-                    "reason": _skip_reason(candidate, festival, today),
+                    "reason": _skip_reason(candidate),
                 }
             )
 
@@ -254,15 +258,20 @@ def _resolve_id(
     return None
 
 
+def clamp_qty(value: Any, default: int = 0) -> int:
+    """Coerce a raw quantity into [0, MAX_QTY]."""
+    try:
+        return max(0, min(MAX_QTY, int(round(float(value)))))
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
 def _as_qty(value: Any) -> int:
     for key in ("qty", "quantity", "units", "count"):
         if isinstance(value, dict) and key in value:
             value = value[key]
             break
-    try:
-        return max(0, min(MAX_QTY, int(round(float(value)))))
-    except (TypeError, ValueError, OverflowError):
-        return 0
+    return clamp_qty(value)
 
 
 def _normalise_plan(
@@ -465,7 +474,7 @@ def _hydrate(
         if candidate is None or candidate.item.id in used:
             continue
         used.add(candidate.item.id)
-        qty = max(0, min(MAX_QTY, int(row.get("qty") or 0)))
+        qty = clamp_qty(row.get("qty"))
         reason = (row.get("reason") or "").strip() or _order_reason(candidate, festival, today)
         order.append(_row(candidate, qty, reason))
 
@@ -474,7 +483,7 @@ def _hydrate(
         if candidate is None or candidate.item.id in used:
             continue
         used.add(candidate.item.id)
-        reason = (row.get("reason") or "").strip() or _skip_reason(candidate, festival, today)
+        reason = (row.get("reason") or "").strip() or _skip_reason(candidate)
         skip.append(_row(candidate, 0, reason))
 
     # Anything the model forgot still has to appear somewhere, or the shopkeeper
@@ -482,7 +491,7 @@ def _hydrate(
     for candidate in candidates:
         if candidate.item.id in used:
             continue
-        skip.append(_row(candidate, 0, _skip_reason(candidate, festival, today)))
+        skip.append(_row(candidate, 0, _skip_reason(candidate)))
 
     order.sort(key=lambda row: (row.status != "Missing", -row.margin_pct))
     skip.sort(key=lambda row: -row.have)
@@ -500,9 +509,10 @@ def _summary(order: list[OrderItem]) -> RecommendSummary:
     )
 
 
-def _festival_info(
+def festival_info(
     festival: Optional[catalog.Festival], today: Date
 ) -> Optional[FestivalInfo]:
+    """Convert an internal Festival dataclass to the API FestivalInfo schema."""
     if festival is None:
         return None
     return FestivalInfo(
@@ -540,14 +550,14 @@ async def recommend(request: RecommendRequest) -> RecommendResponse:
     if not request.scan:
         return RecommendResponse(
             source="rules",
-            festival=_festival_info(festival, today),
+            festival=festival_info(festival, today),
             notes=["Scan your shelf first. Then we can tell you what is missing."],
         )
 
     if not candidates:
         return RecommendResponse(
             source="rules",
-            festival=_festival_info(festival, today),
+            festival=festival_info(festival, today),
             notes=[
                 "We could not match anything on your shelf to the catalog.",
                 "Try a closer, brighter photo.",
@@ -600,7 +610,7 @@ async def recommend(request: RecommendRequest) -> RecommendResponse:
 
     return RecommendResponse(
         source=source,
-        festival=_festival_info(festival, today),
+        festival=festival_info(festival, today),
         order=order,
         skip=skip,
         summary=_summary(order),

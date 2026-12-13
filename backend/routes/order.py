@@ -15,9 +15,8 @@ from __future__ import annotations
 import logging
 import uuid
 from datetime import date as Date, datetime, timezone
-from typing import Optional
+from typing import Optional, get_args
 
-import httpx
 from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import ValidationError
 
@@ -34,17 +33,8 @@ from models import (
 
 log = logging.getLogger("radar.order")
 router = APIRouter(prefix="/order", tags=["order"])
-_VALID_SOURCES = {"adaption", "gemini", "rules", "demo_cache", "catalog"}
+_VALID_SOURCES = set(get_args(Source))
 _VALID_STATUSES = {"draft", "sent", "received", "cancelled"}
-
-
-def _bearer(authorization: Optional[str]) -> Optional[str]:
-    if not authorization:
-        return None
-    scheme, _, token = authorization.partition(" ")
-    if scheme.lower() != "bearer" or not token.strip():
-        return None
-    return token.strip()
 
 
 # ---------------------------------------------------------------------------
@@ -131,7 +121,7 @@ async def create_order(
         request.source if request.source in _VALID_SOURCES else "rules"  # type: ignore[assignment]
     )
 
-    token = _bearer(authorization)
+    token = db.bearer_token(authorization)
     if token and settings.has_supabase:
         try:
             user = await db.resolve_user(token)
@@ -200,7 +190,7 @@ def _row_to_order_response(row: dict) -> OrderResponse:
 
 
 async def _require_order_user(authorization: Optional[str]) -> tuple[str, dict]:
-    token = _bearer(authorization)
+    token = db.bearer_token(authorization)
     if not token or not settings.has_supabase:
         raise HTTPException(status_code=404, detail="This order was not saved.")
 
@@ -218,7 +208,7 @@ async def list_orders(
     limit: int = Query(default=20, ge=1, le=50),
     authorization: Optional[str] = Header(default=None),
 ) -> list[OrderResponse]:
-    token = _bearer(authorization)
+    token = db.bearer_token(authorization)
     if not token or not settings.has_supabase:
         return []
 
@@ -247,36 +237,16 @@ async def get_order(
     order_id: uuid.UUID,
     authorization: Optional[str] = Header(default=None),
 ) -> OrderResponse:
-    token, _user = await _require_order_user(authorization)
+    token, user = await _require_order_user(authorization)
 
     try:
-        headers = db._headers(token)
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            response = await client.get(
-                f"{settings.supabase_url}/rest/v1/orders?id=eq.{order_id}&select=*&limit=1",
-                headers=headers,
-            )
+        row = await db.get_order(str(order_id), user["id"], token)
     except Exception as exc:  # noqa: BLE001
         log.warning("get_order failed: %s", exc)
         raise HTTPException(status_code=502, detail="Could not load that order.") from exc
 
-    if response.status_code != 200:
+    if not row:
         raise HTTPException(status_code=404, detail="Order not found.")
-
-    try:
-        rows = response.json()
-    except ValueError as exc:
-        log.warning("get_order non-JSON response: %s", exc)
-        raise HTTPException(status_code=502, detail="Could not load that order.") from exc
-
-    if not isinstance(rows, list):
-        raise HTTPException(status_code=502, detail="Could not load that order.")
-    if not rows:
-        raise HTTPException(status_code=404, detail="Order not found.")
-
-    row = rows[0]
-    if not isinstance(row, dict):
-        raise HTTPException(status_code=502, detail="Could not load that order.")
 
     try:
         return _row_to_order_response(row)

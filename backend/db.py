@@ -63,6 +63,16 @@ def _rest(path: str) -> str:
     return f"{settings.supabase_url}/rest/v1{path}"
 
 
+def bearer_token(authorization: Optional[str]) -> Optional[str]:
+    """Extract the bearer token from an Authorization header, if valid."""
+    if not authorization:
+        return None
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        return None
+    return token.strip()
+
+
 # ---------------------------------------------------------------------------
 # Auth
 # ---------------------------------------------------------------------------
@@ -259,6 +269,50 @@ async def list_orders(user_id: str, token: str, limit: int = 20) -> list[dict[st
     return await _list_rows("orders", user_id, token, limit=limit)
 
 
+def _parse_single_row(response: httpx.Response, op: str) -> Optional[dict[str, Any]]:
+    if response.status_code == 404:
+        return None
+    if response.status_code not in (200, 201):
+        log.warning("%s %s: %s", op, response.status_code, response.text[:300])
+        raise RuntimeError(f"Failed to {op}: HTTP {response.status_code}")
+
+    try:
+        rows = response.json()
+    except ValueError as exc:
+        log.warning("%s returned non-JSON", op)
+        raise RuntimeError(f"Failed to {op}: invalid JSON") from exc
+
+    if not isinstance(rows, list):
+        log.warning("%s returned non-list payload", op)
+        raise RuntimeError(f"Failed to {op}: invalid payload")
+
+    if not rows:
+        return None
+    row = rows[0]
+    if not isinstance(row, dict):
+        log.warning("%s returned non-dict row", op)
+        raise RuntimeError(f"Failed to {op}: invalid payload")
+    return row
+
+
+async def get_order(
+    order_id: str, user_id: str, token: str
+) -> Optional[dict[str, Any]]:
+    """Fetch a single order owned by user_id."""
+    _require()
+    try:
+        async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+            response = await client.get(
+                _rest(f"/orders?id=eq.{order_id}&user_id=eq.{user_id}&select=*&limit=1"),
+                headers=_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        log.warning("get_order failed: %s", exc)
+        raise RuntimeError("Failed to get order") from exc
+
+    return _parse_single_row(response, "get order")
+
+
 async def update_order_status(
     order_id: str, user_id: str, token: str, status: str
 ) -> Optional[dict[str, Any]]:
@@ -276,26 +330,7 @@ async def update_order_status(
         log.warning("update_order_status failed: %s", exc)
         raise RuntimeError("Failed to update order status") from exc
 
-    if response.status_code == 404:
-        return None
-    if response.status_code not in (200, 201):
-        log.warning("update_order_status %s: %s", response.status_code, response.text[:300])
-        raise RuntimeError(f"Failed to update order status: HTTP {response.status_code}")
-
-    try:
-        rows = response.json()
-    except ValueError as exc:
-        log.warning("update_order_status returned non-JSON")
-        raise RuntimeError("Failed to update order status: invalid JSON") from exc
-
-    if not isinstance(rows, list):
-        log.warning("update_order_status returned non-list payload")
-        raise RuntimeError("Failed to update order status: invalid payload")
-
-    if not rows:
-        return None
-    row = rows[0]
-    return row if isinstance(row, dict) else None
+    return _parse_single_row(response, "update order status")
 
 
 # ---------------------------------------------------------------------------
@@ -324,13 +359,13 @@ async def upload_shelf_image(
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
     path = f"{user_id}/{stamp}-{uuid.uuid4().hex[:8]}.{ext}"
 
+    service_headers = _headers(service=True)
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=8.0)) as client:
             upload = await client.post(
                 f"{settings.supabase_url}/storage/v1/object/{settings.storage_bucket}/{path}",
                 headers={
-                    "apikey": settings.supabase_service_key,
-                    "Authorization": f"Bearer {settings.supabase_service_key}",
+                    **service_headers,
                     "Content-Type": content_type,
                     "x-upsert": "true",
                 },
@@ -342,11 +377,7 @@ async def upload_shelf_image(
 
             signed = await client.post(
                 f"{settings.supabase_url}/storage/v1/object/sign/{settings.storage_bucket}/{path}",
-                headers={
-                    "apikey": settings.supabase_service_key,
-                    "Authorization": f"Bearer {settings.supabase_service_key}",
-                    "Content-Type": "application/json",
-                },
+                headers=service_headers,
                 json={"expiresIn": 60 * 60 * 24 * 7},
             )
     except httpx.HTTPError as exc:

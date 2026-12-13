@@ -67,11 +67,6 @@ class Settings:
     )
     gemini_timeout_seconds: float = _env_float("GEMINI_TIMEOUT_SECONDS", 25.0)
 
-    # --- Adaption trained recommender ----------------------------------
-    adaption_api_key: str = _env("ADAPTION_API_KEY")
-    adaption_endpoint: str = _env("ADAPTION_ENDPOINT")
-    adaption_timeout_seconds: float = _env_float("ADAPTION_TIMEOUT_SECONDS", 8.0)
-
     # --- Supabase ------------------------------------------------------
     supabase_url: str = _env("SUPABASE_URL").rstrip("/")
     supabase_anon_key: str = _env("SUPABASE_ANON_KEY")
@@ -79,7 +74,6 @@ class Settings:
     storage_bucket: str = _env("SUPABASE_STORAGE_BUCKET", "shelves")
 
     # --- App -----------------------------------------------------------
-    frontend_origin: str = _env("FRONTEND_ORIGIN", "http://localhost:3000")
     cors_origin_regex: Optional[str] = _env("CORS_ORIGIN_REGEX") or None
     max_upload_bytes: int = _env_int("MAX_UPLOAD_BYTES", 8 * 1024 * 1024)
     log_level: str = _env("LOG_LEVEL", "INFO")
@@ -94,10 +88,6 @@ class Settings:
     @property
     def has_gemini(self) -> bool:
         return bool(self.gemini_api_key and self.gemini_model)
-
-    @property
-    def has_adaption(self) -> bool:
-        return bool(self.adaption_api_key and self.adaption_endpoint)
 
     @property
     def has_supabase(self) -> bool:

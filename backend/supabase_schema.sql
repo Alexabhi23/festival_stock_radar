@@ -124,11 +124,18 @@ create table if not exists public.scans (
   user_id    uuid not null references auth.users (id) on delete cascade,
   image_url  text,
   detected   jsonb not null default '[]'::jsonb,
-  source     text not null default 'gemini',
+  source     text not null default 'gemini'
+             check (source in ('adaption', 'gemini', 'rules', 'demo_cache', 'catalog')),
   created_at timestamptz not null default now()
 );
 
 create index if not exists scans_shop_id_idx on public.scans (shop_id, created_at desc);
+create index if not exists scans_user_id_idx on public.scans (user_id, created_at desc);
+
+alter table public.scans drop constraint if exists scans_source_check;
+alter table public.scans
+  add constraint scans_source_check
+  check (source in ('adaption', 'gemini', 'rules', 'demo_cache', 'catalog'));
 
 alter table public.scans enable row level security;
 
@@ -184,6 +191,17 @@ create table if not exists public.orders (
 );
 
 create index if not exists orders_shop_id_idx on public.orders (shop_id, created_at desc);
+create index if not exists orders_user_id_idx on public.orders (user_id, created_at desc);
+
+alter table public.orders drop constraint if exists orders_status_check;
+alter table public.orders
+  add constraint orders_status_check
+  check (status in ('draft', 'sent', 'received', 'cancelled'));
+
+alter table public.orders drop constraint if exists orders_source_check;
+alter table public.orders
+  add constraint orders_source_check
+  check (source in ('adaption', 'gemini', 'rules', 'demo_cache', 'catalog'));
 
 alter table public.orders enable row level security;
 
@@ -229,7 +247,8 @@ create policy "orders delete own" on public.orders
 --
 -- security_invoker keeps RLS honest: the view runs as the caller, so a
 -- shopkeeper still only sees their own orders through it.
-create or replace view public.order_items
+drop view if exists public.order_items;
+create view public.order_items
 with (security_invoker = true) as
 select
   o.id                                                      as order_id,
@@ -237,13 +256,19 @@ select
   o.user_id,
   o.created_at,
   elem ->> 'item'                                           as item,
+  elem ->> 'catalog_id'                                     as catalog_id,
+  elem ->> 'category'                                       as category,
   coalesce((elem ->> 'qty')::int, 0)                        as qty,
   coalesce((elem ->> 'buy')::numeric, 0)                    as buy,
   coalesce((elem ->> 'sell')::numeric, 0)                   as sell,
   coalesce((elem ->> 'margin')::numeric, 0)                 as margin,
   coalesce((elem ->> 'margin_pct')::numeric, 0)             as margin_pct,
   coalesce(elem ->> 'status', 'Low')                        as status,
-  coalesce(elem ->> 'reason', '')                           as reason
+  coalesce(elem ->> 'reason', '')                           as reason,
+  coalesce((elem ->> 'have')::int, 0)                       as have,
+  coalesce((elem ->> 'target')::int, 0)                     as target,
+  coalesce((elem ->> 'estimate')::boolean, true)            as estimate,
+  coalesce((elem ->> 'low_margin')::boolean, false)         as low_margin
 from public.orders o
 -- explicit column alias: for a set-returning function the bare alias would name
 -- the column too, and `elem` reads better than `item.value`.
@@ -257,6 +282,7 @@ grant select on public.order_items to authenticated;
 create or replace function public.touch_updated_at()
 returns trigger
 language plpgsql
+set search_path = ''
 as $$
 begin
   new.updated_at := now();
@@ -329,7 +355,6 @@ grant usage on schema public to anon, authenticated;
 grant select on public.catalog, public.festivals to anon, authenticated;
 grant select, insert, update, delete on public.shops, public.scans, public.orders
   to authenticated;
-grant select on public.order_items to authenticated;
 
 -- ============================================================================
 -- Done. Verify with:

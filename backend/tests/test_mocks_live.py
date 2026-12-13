@@ -406,7 +406,7 @@ def test_as_qty_skip_reason_and_gemini_prompt_edge_cases():
 
     item = catalog.by_id()["atta-5kg"]
     cand = recommender.Candidate(item=item, have=0, target=6)
-    assert recommender._skip_reason(cand, None, date(2026, 12, 13)) == "Skipped for this cycle."
+    assert recommender._skip_reason(cand) == "Skipped for this cycle."
 
     fest = catalog.Festival(
         name="Christmas",
@@ -484,7 +484,7 @@ def test_order_get_validation_auth_success_and_502(monkeypatch):
             ],
         )
 
-    monkeypatch.setattr("routes.order.httpx.AsyncClient", lambda **kw: _FakeAsyncClient(ok_order_fetch))
+    monkeypatch.setattr(db.httpx, "AsyncClient", lambda **kw: _FakeAsyncClient(ok_order_fetch))
     resp_200 = client.get(f"/order/{valid_id}", headers={"Authorization": "Bearer good-tok"})
     assert resp_200.status_code == 200
     body = resp_200.json()
@@ -497,7 +497,7 @@ def test_order_get_validation_auth_success_and_502(monkeypatch):
     async def bad_json_fetch(method, url, **kwargs):
         return _make_response(200, text_body="not-json")
 
-    monkeypatch.setattr("routes.order.httpx.AsyncClient", lambda **kw: _FakeAsyncClient(bad_json_fetch))
+    monkeypatch.setattr(db.httpx, "AsyncClient", lambda **kw: _FakeAsyncClient(bad_json_fetch))
     resp_502_json = client.get(f"/order/{valid_id}", headers={"Authorization": "Bearer good-tok"})
     assert resp_502_json.status_code == 502
 
@@ -508,7 +508,7 @@ def test_order_get_validation_auth_success_and_502(monkeypatch):
             json_body=[{"id": valid_id, "items": [{"qty": -5}]}],
         )
 
-    monkeypatch.setattr("routes.order.httpx.AsyncClient", lambda **kw: _FakeAsyncClient(bad_item_fetch))
+    monkeypatch.setattr(db.httpx, "AsyncClient", lambda **kw: _FakeAsyncClient(bad_item_fetch))
     resp_502_item = client.get(f"/order/{valid_id}", headers={"Authorization": "Bearer good-tok"})
     assert resp_502_item.status_code == 502
 

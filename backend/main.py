@@ -38,10 +38,9 @@ log = logging.getLogger("radar")
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     log.info(
-        "Festival Stock Radar %s | gemini=%s adaption=%s supabase=%s demo_mode=%s",
+        "Festival Stock Radar %s | gemini=%s supabase=%s demo_mode=%s",
         VERSION,
         settings.has_gemini,
-        settings.has_adaption,
         settings.has_supabase,
         settings.demo_mode,
     )
@@ -107,7 +106,6 @@ def health() -> HealthResponse:
         demo_mode=settings.demo_mode,
         integrations={
             "gemini": settings.has_gemini,
-            "adaption": False,
             "supabase": settings.has_supabase,
         },
         catalog_items=counts.get("catalog_items", 0),

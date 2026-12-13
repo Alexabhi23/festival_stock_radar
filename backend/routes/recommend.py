@@ -25,9 +25,8 @@ router = APIRouter(prefix="/recommend", tags=["recommend"])
 async def create_recommendation(request: RecommendRequest) -> RecommendResponse:
     """
     The response always carries `source`, one of:
-      adaption — the trained model answered
-      gemini   — the fallback LLM answered
-      rules    — the built-in festival formula answered
+      gemini — the LLM answered
+      rules  — the built-in festival formula answered
 
     The UI shows it as a badge so nobody has to guess which brain was used.
     """
@@ -57,13 +56,7 @@ async def list_festivals(
     upcoming = catalog.upcoming_festivals(today, city, limit=limit)
 
     return [
-        FestivalInfo(
-            name=festival.name,
-            date=festival.date.isoformat(),
-            days_away=(festival.date - today).days,
-            region=festival.region,
-            categories=list(festival.categories),
-            demand_multiplier=festival.demand_multiplier,
-        )
+        info
         for festival in upcoming
+        if (info := recommender.festival_info(festival, today)) is not None
     ]

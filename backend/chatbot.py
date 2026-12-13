@@ -23,14 +23,12 @@ from models import (
     ChatItemSuggestion,
     ChatRequest,
     ChatResponse,
-    FestivalInfo,
     ScanLine,
     Status,
 )
 
 log = logging.getLogger("radar.chatbot")
 
-MAX_QTY = 500
 MAX_CATALOG_CONTEXT = 36
 MAX_SUGGESTIONS = 8
 
@@ -206,13 +204,6 @@ class _ChatContext:
     low_margin_count: int
 
 
-def _clamp_qty(value: Any, default: int = 0) -> int:
-    try:
-        return max(0, min(MAX_QTY, int(round(float(value)))))
-    except (TypeError, ValueError, OverflowError):
-        return default
-
-
 def _build_context(request: ChatRequest) -> _ChatContext:
     today = request.date or Date.today()
     city = request.shop.city if request.shop else ""
@@ -221,14 +212,7 @@ def _build_context(request: ChatRequest) -> _ChatContext:
     known = catalog.by_id()
     by_name_lower = {item.name.lower(): item for item in catalog.load_catalog()}
 
-    shelf_map: dict[str, int] = {}
-    for line in request.scan:
-        cat_item = known.get(line.catalog_id) if line.catalog_id else None
-        if cat_item is None:
-            cat_item, _ = catalog.match_item(line.catalog_name or line.item)
-        if cat_item is None:
-            continue
-        shelf_map[cat_item.id] = shelf_map.get(cat_item.id, 0) + max(0, line.qty)
+    shelf_map = recommender.aggregate_scan(request.scan)
 
     has_scan = bool(request.scan)
 
@@ -251,7 +235,7 @@ def _build_context(request: ChatRequest) -> _ChatContext:
 
         margin, margin_pct, low_margin = catalog.money(buy, sell)
         raw_qty = max(0, line.qty)
-        qty = _clamp_qty(raw_qty)
+        qty = recommender.clamp_qty(raw_qty)
 
         target: Optional[int] = line.target
         if target is None and cat_item is not None:
@@ -357,7 +341,7 @@ def _suggestion_for_item(
         else:
             resolved_qty = target
     else:
-        resolved_qty = _clamp_qty(qty)
+        resolved_qty = recommender.clamp_qty(qty)
 
     return ChatItemSuggestion(
         catalog_id=cat_item.id,
@@ -752,7 +736,7 @@ def _hydrate_gemini_chat(
             action: Literal["order", "skip", "info"] = (
                 raw_action if raw_action in ("order", "skip", "info") else "info"
             )
-            qty = _clamp_qty(entry.get("qty"), default=0 if action == "skip" else 1)
+            qty = recommender.clamp_qty(entry.get("qty"), default=0 if action == "skip" else 1)
             reason = entry.get("reason")
             reason_str = reason.strip() if isinstance(reason, str) else ""
 
@@ -779,7 +763,7 @@ def _hydrate_gemini_chat(
     return ChatResponse(
         source="gemini",
         reply=reply,
-        festival=recommender._festival_info(resolved_festival, ctx.today),
+        festival=recommender.festival_info(resolved_festival, ctx.today),
         items=suggestions,
         quick_replies=quick_replies,
         notes=_build_notes(ctx, resolved_festival, suggestions),
@@ -903,7 +887,7 @@ def _rules_low_margin(ctx: _ChatContext, festival: Optional[catalog.Festival]) -
     return ChatResponse(
         source="rules",
         reply=reply,
-        festival=recommender._festival_info(festival, ctx.today),
+        festival=recommender.festival_info(festival, ctx.today),
         items=suggestions[:MAX_SUGGESTIONS],
         quick_replies=[
             f"What should I stock for {fest_name}?",
@@ -969,7 +953,7 @@ def _rules_item_lookup(
     return ChatResponse(
         source="rules",
         reply=reply,
-        festival=recommender._festival_info(festival, ctx.today),
+        festival=recommender.festival_info(festival, ctx.today),
         items=suggestions,
         quick_replies=[
             f"What should I stock for {festival.name}?" if festival else "Upcoming festival picks",
@@ -1039,7 +1023,7 @@ def _rules_festival(
     return ChatResponse(
         source="rules",
         reply=reply,
-        festival=recommender._festival_info(festival, ctx.today),
+        festival=recommender.festival_info(festival, ctx.today),
         items=suggestions,
         quick_replies=[
             "Which items have low margin?",
@@ -1080,7 +1064,7 @@ def _rules_shelf_or_order_summary(
         return ChatResponse(
             source="rules",
             reply=reply,
-            festival=recommender._festival_info(festival, ctx.today),
+            festival=recommender.festival_info(festival, ctx.today),
             items=suggestions,
             quick_replies=[
                 "Audit low-margin items in order",
@@ -1130,7 +1114,7 @@ def _rules_shelf_or_order_summary(
         return ChatResponse(
             source="rules",
             reply=reply,
-            festival=recommender._festival_info(festival, ctx.today),
+            festival=recommender.festival_info(festival, ctx.today),
             items=suggestions,
             quick_replies=[
                 "Which items have low margin?",
@@ -1145,7 +1129,7 @@ def _rules_shelf_or_order_summary(
             "You have not scanned a shelf or added items to an order yet. "
             "Upload a shelf photo or add items to your order table so I can check stock gaps and totals."
         ),
-        festival=recommender._festival_info(festival, ctx.today),
+        festival=recommender.festival_info(festival, ctx.today),
         items=[],
         quick_replies=[
             f"What should I stock for {festival.name}?" if festival else "Upcoming festival picks",

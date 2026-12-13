@@ -42,7 +42,7 @@ def test_health_is_cheap_and_reports_integrations():
 
     body = response.json()
     assert body["status"] == "ok"
-    assert set(body["integrations"]) == {"gemini", "adaption", "supabase"}
+    assert set(body["integrations"]) == {"gemini", "supabase"}
     assert body["catalog_items"] >= 80
     assert body["festivals"] >= 10
 

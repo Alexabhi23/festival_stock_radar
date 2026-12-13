@@ -1,0 +1,21 @@
+{
+  "label": "Demo shelf — kirana counter and back rack",
+  "captured_at": "2026-12-12T18:40:00+05:30",
+  "why": "Cached vision output for the live demo. If Gemini is slow, rate-limited or out of quota, /scan serves this so the judge still sees a full flow. It is the raw model output only — every price and margin is still looked up from data/catalog.csv at request time, so nothing here can go stale.",
+  "items": [
+    { "item": "Aashirvaad Atta 5kg", "brand": "Aashirvaad", "qty": 2, "confidence": 0.94 },
+    { "item": "Tata Salt 1kg", "brand": "Tata", "qty": 5, "confidence": 0.91 },
+    { "item": "Sugar 1kg", "brand": null, "qty": 3, "confidence": 0.88 },
+    { "item": "Amul Butter 100g", "brand": "Amul", "qty": 1, "confidence": 0.86 },
+    { "item": "Parle-G Biscuit 200g", "brand": "Parle", "qty": 7, "confidence": 0.93 },
+    { "item": "Maggi Noodles 70g", "brand": "Nestle", "qty": 12, "confidence": 0.9 },
+    { "item": "Tata Tea 250g", "brand": "Tata", "qty": 1, "confidence": 0.84 },
+    { "item": "Fortune Sunflower Oil 1L", "brand": "Fortune", "qty": 3, "confidence": 0.89 },
+    { "item": "Toor Dal 1kg", "brand": null, "qty": 2, "confidence": 0.8 },
+    { "item": "Haldi Powder 100g", "brand": "MDH", "qty": 4, "confidence": 0.85 },
+    { "item": "Lays Potato Chips", "brand": "Lays", "qty": 9, "confidence": 0.87 },
+    { "item": "Amul Milk 500ml", "brand": "Amul", "qty": 4, "confidence": 0.82 },
+    { "item": "Colgate Toothpaste 100g", "brand": "Colgate", "qty": 2, "confidence": 0.83 },
+    { "item": "Agarbatti Pack", "brand": null, "qty": 1, "confidence": 0.72 }
+  ]
+}

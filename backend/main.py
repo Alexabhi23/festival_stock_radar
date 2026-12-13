@@ -23,6 +23,7 @@ from fastapi.responses import JSONResponse
 import catalog
 from config import settings
 from models import HealthResponse
+from routes import scan as scan_routes
 VERSION = "1.0.0"
 
 logging.basicConfig(
@@ -60,6 +61,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+app.include_router(scan_routes.router)
 
 
 @app.exception_handler(Exception)

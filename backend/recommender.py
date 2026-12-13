@@ -542,6 +542,16 @@ def _festival_info(
 
 
 # ---------------------------------------------------------------------------
+# Public handles used by adaption/generate.py
+# ---------------------------------------------------------------------------
+# The training set must ask the model the exact same question the app asks at
+# runtime, or the fine-tune learns a different task. These aliases exist so the
+# dataset builder reuses this code instead of copying it.
+build_plan_prompt = _gemini_prompt
+rules_plan = _rules_plan
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 async def recommend(request: RecommendRequest) -> RecommendResponse:

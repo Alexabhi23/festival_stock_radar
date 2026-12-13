@@ -38,3 +38,7 @@ desktop.ini
 tmp/
 frontend/.verify-tmp/
 frontend/scripts/out/
+
+# ---- Generated training data ----
+# Regenerate with: cd adaption && python generate.py --offline
+adaption/out/

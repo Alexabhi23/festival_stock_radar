@@ -61,9 +61,9 @@ login → shop profile → shelf photo → /scan → /recommend → order table 
 | Frontend | Next.js 15 (App Router), plain CSS, flexbox, jsPDF |
 | Backend | FastAPI + pydantic v2, Python |
 | Database, auth, storage | Supabase (Postgres + RLS + Storage bucket `shelves`) |
-| Vision | Gemini (`GEMINI_MODEL` from env) |
-| Fine-Tuned Model (Offline / Weights) | Adaption Labs **`adaption_qwen3_4b_base_retail_order_decisions_f59b6e39`** (Qwen3-4B-Base LoRA, **85.1% AutoScientist win-rate gain**) |
-| Production Recommender | **Gemini** (`gemini.text_json` → deterministic `rules` fallback) |
+| Vision | Gemini (`GEMINI_MODEL` from env, default `gemini-3.5-flash-lite`) |
+| Fine-Tuned Model (Offline / Weights) | Adaption Labs **`adaption_qwen3_4b_base_retail_order_decisions_f59b6e39`** (Qwen3-4B-Base LoRA, **85% vs 15% base** AutoScientist win rate on **1,036** augmented rows) |
+| Production Recommender | **Gemini** (`gemini-3.5-flash-lite` via `gemini.text_json` → deterministic `rules` fallback) |
 | Hosting | Vercel (frontend), Render (backend) |
 
 ### Architecture diagram
@@ -73,11 +73,11 @@ Offline Fine-Tuning (Adaption Labs)
 ───────────────────────────────────────────────────────────────────────────────
 adaption/generate.py
   └─► 500-row Indian kirana JSONL across CITY_REGIONS incl. Udaipur (adaption/out/dataset.jsonl: 450 train / 50 val)
-        └─► Adaption Labs (augmented + deduplicated)
+        └─► Adaption Labs (`retail_order_decisions (augmented)` · 1,036 rows)
               └─► AutoScientist LoRA run:
                   adaption_qwen3_4b_base_retail_order_decisions_f59b6e39
-                  (Qwen3-4B-Base LoRA · 85.1% AutoScientist win-rate gain)
-                  └─► Downloadable LoRA adapter weights (no hosted serverless endpoint)
+                  (Qwen3-4B-Base LoRA · 85% adapted vs 15% base win rate)
+                  └─► Downloadable LoRA adapter weights (`Weights export`, no hosted endpoint)
 
 Live Production Inference (POST /recommend)
 ───────────────────────────────────────────────────────────────────────────────
@@ -229,7 +229,23 @@ paused itself overnight.
 
 ### Fine-Tuned Model (Adaption Labs)
 
-We curated a **500-row Indian kirana store stock-ordering JSONL dataset** across `CITY_REGIONS` including Udaipur (`adaption/out/dataset.jsonl`, split **450 / 50** into `adaption/out/train.jsonl` and `adaption/out/val.jsonl`, distilled from `recommender.rules_plan()`), augmented and deduplicated it on Adaption Labs, and fine-tuned **`adaption_qwen3_4b_base_retail_order_decisions_f59b6e39`** (**Qwen3-4B-Base LoRA**), achieving an **85.1% AutoScientist win-rate gain** on the leaderboard.
+We curated a **500-row Indian kirana store stock-ordering JSONL dataset** across `CITY_REGIONS` including Udaipur (`adaption/out/dataset.jsonl`, split **450 / 50** into `adaption/out/train.jsonl` and `adaption/out/val.jsonl`, distilled from `recommender.rules_plan()`), augmented and deduplicated it on Adaption Labs into **`retail_order_decisions (augmented)`** (**1,036 rows**), and fine-tuned **`adaption_qwen3_4b_base_retail_order_decisions_f59b6e39`** (**Qwen3-4B-Base LoRA**), achieving an **85% AutoScientist win rate** vs. **15%** for the base model.
+
+| Adaption Labs Artifact | Verified Value |
+|---|---|
+| Dataset Name | `retail_order_decisions (augmented)` |
+| Dataset ID | `557dfbc4-7547-442a-813b-3660d3fbc06c` |
+| Augmented Dataset Size | `1,036 rows` (`189 words` avg prompt / `440 words` avg completion) |
+| Domain / Language | `Corporate-business (100%)` / `English` |
+| Fine-Tuned Model | `adaption_qwen3_4b_base_retail_order_decisions_f59b6e39` (Qwen3-4B-Base LoRA) |
+| AutoScientist Win Rate | **85%** adapted vs. **15%** base |
+| Export Artifact | Downloadable LoRA weights (`Weights export`) |
+
+![Adaption Labs Augmented Dataset](docs/adaption/augmented-dataset.jpg)
+
+![Adaption Labs AutoScientist Win Rate](docs/adaption/autoscientist-winrate.png)
+
+![Adaption Labs Fine-Tuned Model](docs/adaption/autoscientist-model.png)
 
 ### Production Inference (`Gemini → rules`)
 

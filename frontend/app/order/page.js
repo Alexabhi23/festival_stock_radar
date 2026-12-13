@@ -7,6 +7,8 @@ import AppShell from "@/components/AppShell";
 import { LowMarginFlag, SourceBadge, StatusChip } from "@/components/Chips";
 import { api } from "@/lib/api";
 import { clampInt, estimateRupees, percent, rupees, toNumber } from "@/lib/format";
+import { buildOrderPdf, buildOrderText } from "@/lib/pdf";
+import { downloadBlob, shareOrderPdf } from "@/lib/share";
 import { authToken, planStore, session, shopStore } from "@/lib/session";
 
 const LOW_MARGIN_PCT = 5.0;
@@ -32,6 +34,8 @@ export default function OrderPage() {
   const [rows, setRows] = useState([]);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(null);
+  const [sending, setSending] = useState("");
+  const [shareInfo, setShareInfo] = useState(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -98,35 +102,113 @@ export default function OrderPage() {
     setSaved(null);
   }
 
+  /** Every row as the PDF and the backend need it. Buy price only for the PDF. */
+  function orderLines() {
+    return rows.map((row) => {
+      const computed = computeRow(row);
+      return {
+        item: row.item,
+        catalog_id: row.catalog_id,
+        category: row.category,
+        qty: clampInt(row.qty, 0, 99999),
+        buy: computed.buy,
+        sell: computed.sell,
+        have: row.have,
+        target: row.target,
+      };
+    });
+  }
+
+  async function persistOrder() {
+    const response = await api.saveOrder(
+      {
+        shop,
+        festival: plan?.festival?.name || null,
+        source: plan?.source || "rules",
+        items: orderLines(),
+      },
+      authToken()
+    );
+    setSaved(response);
+    return response;
+  }
+
   async function saveOrder() {
     setSaving(true);
     setError("");
     try {
-      const response = await api.saveOrder(
-        {
-          shop,
-          festival: plan?.festival?.name || null,
-          source: plan?.source || "rules",
-          items: rows.map((row) => ({
-            item: row.item,
-            catalog_id: row.catalog_id,
-            category: row.category,
-            qty: clampInt(row.qty, 0, 99999),
-            buy: computeRow(row).buy,
-            sell: computeRow(row).sell,
-            have: row.have,
-            target: row.target,
-          })),
-        },
-        authToken()
-      );
-      setSaved(response);
+      await persistOrder();
     } catch (caught) {
       setError(caught.message || "Could not save the order.");
     } finally {
       setSaving(false);
     }
   }
+
+  /**
+   * The PDF is built entirely in the browser from the rows on screen. It never
+   * waits for the API — so if Render is asleep or the network is gone, the
+   * shopkeeper can still print or share the order.
+   */
+  async function makePdf() {
+    return buildOrderPdf({
+      shop,
+      items: orderLines().map((line) => ({ item: line.item, qty: line.qty, buy: line.buy })),
+      festival: plan?.festival?.name,
+      orderId: saved?.order_id || "draft",
+    });
+  }
+
+  async function handleDownload() {
+    setSending("pdf");
+    setError("");
+    try {
+      const { blob, filename } = await makePdf();
+      downloadBlob(blob, filename);
+      setShareInfo({ method: "downloaded" });
+    } catch (caught) {
+      setError(caught.message || "Could not make the PDF.");
+    } finally {
+      setSending("");
+    }
+  }
+
+  async function handleSend() {
+    setSending("share");
+    setError("");
+    setShareInfo(null);
+    try {
+      const lines = orderLines();
+      const { blob, filename } = await makePdf();
+      const text = buildOrderText({
+        shop,
+        items: lines.map((line) => ({ item: line.item, qty: line.qty, buy: line.buy })),
+        festival: plan?.festival?.name,
+      });
+
+      const result = await shareOrderPdf({
+        blob,
+        filename,
+        text,
+        phone: shop?.supplier_phone,
+      });
+      setShareInfo(result);
+
+      // Saving is best effort and must never block sending.
+      if (result.method !== "cancelled") {
+        try {
+          await persistOrder();
+        } catch {
+          // The order was shared; a save failure is worth a warning, not a stop.
+        }
+      }
+    } catch (caught) {
+      setError(caught.message || "Could not share the order.");
+    } finally {
+      setSending("");
+    }
+  }
+
 
   if (!plan) {
     return (
@@ -280,8 +362,62 @@ export default function OrderPage() {
           </div>
         ) : null}
 
+        {shareInfo?.method === "download" ? (
+          <div className="box">
+            <strong>PDF downloaded.</strong>
+            <p className="small muted" style={{ marginTop: 4 }}>
+              WhatsApp cannot take a file from a web page, so the order text is
+              copied and ready. Open WhatsApp and paste it, or attach the PDF
+              yourself.
+            </p>
+            <a
+              className="btn block pista"
+              style={{ marginTop: 10 }}
+              href={shareInfo.whatsappUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Open WhatsApp
+            </a>
+            {!shop?.supplier_phone ? (
+              <p className="help" style={{ marginTop: 8 }}>
+                Add your supplier&apos;s phone in the shop profile to address it
+                automatically.
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
+        {shareInfo?.method === "downloaded" ? (
+          <div className="banner pista">PDF downloaded. You can attach it anywhere.</div>
+        ) : null}
+
+        {shareInfo?.method === "share" ? (
+          <div className="banner pista">Sent. Your supplier has the order.</div>
+        ) : null}
+
+        <div className="row">
+          <button
+            type="button"
+            className="btn sm paper"
+            onClick={saveOrder}
+            disabled={saving || Boolean(sending)}
+          >
+            {saving ? "Saving…" : "Save order"}
+          </button>
+          <button
+            type="button"
+            className="btn sm paper"
+            onClick={handleDownload}
+            disabled={Boolean(sending) || saving}
+          >
+            {sending === "pdf" ? "Making PDF…" : "Download PDF"}
+          </button>
+        </div>
+
         <p className="help">
           Prices marked ~ are estimates from your catalog. Change any number and the mark goes away.
+          The supplier PDF shows your buy price only.
         </p>
       </div>
 
@@ -289,11 +425,11 @@ export default function OrderPage() {
         <div className="inner">
           <button
             type="button"
-            className="btn block cta"
-            onClick={saveOrder}
-            disabled={saving}
+            className="btn cta"
+            onClick={handleSend}
+            disabled={Boolean(sending) || saving}
           >
-            {saving ? "Saving…" : `Save order · ${totals.units} units`}
+            {sending === "share" ? "Opening…" : "Send to supplier"}
           </button>
         </div>
       </div>

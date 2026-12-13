@@ -36,3 +36,5 @@ desktop.ini
 # ---- Local scratch ----
 *.log
 tmp/
+frontend/.verify-tmp/
+frontend/scripts/out/

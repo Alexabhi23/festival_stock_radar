@@ -46,30 +46,44 @@ DEFAULT_SELL_FACTOR = 1.00
 # Constraint 6.
 LOW_MARGIN_PCT = 5.0
 
-# How many units a small kirana should keep in a normal, non-festival week.
-# The rules recommender scales this by the festival multiplier.
+# How many units of one item a small kirana should hold in a normal week.
+# The rules recommender multiplies this by the festival demand multiplier.
 CATEGORY_BASELINE: dict[str, int] = {
     "Staples": 8,
     "Pulses": 6,
     "Oil & Ghee": 5,
-    "Dairy": 10,
+    "Dairy": 6,
     "Spices": 4,
-    "Snacks": 12,
-    "Biscuits": 10,
-    "Beverages": 12,
-    "Sweets": 8,
+    "Snacks": 10,
+    "Biscuits": 8,
+    "Beverages": 10,
+    "Sweets": 6,
     "Dry Fruits": 5,
-    "Pooja": 10,
-    "Personal Care": 6,
-    "Household": 6,
-    "Instant Food": 8,
+    "Pooja": 8,
+    "Personal Care": 5,
+    "Household": 5,
+    "Instant Food": 7,
     "Festive Gifting": 4,
 }
-DEFAULT_BASELINE = 6
+DEFAULT_BASELINE = 5
+
+# A category baseline is per item, but items inside one category move at very
+# different speeds: a shop holds ten milk pouches and two ghee tins, both
+# "Dairy". Without real sales data the only honest signal we have is price —
+# cheap everyday packs turn over fast, expensive ones sit. This scales the
+# category baseline by price band so the rules fallback does not tell a
+# shopkeeper to buy ten packs of paneer.
+PRICE_BAND_FACTOR: tuple[tuple[float, float], ...] = (
+    (40.0, 1.00),    # under ₹40   — milk sachet, chips, matchbox
+    (100.0, 0.70),   # under ₹100  — biscuits, butter, toothpaste
+    (250.0, 0.50),   # under ₹250  — dal, oil, atta 5kg
+    (float("inf"), 0.30),  # ₹250+ — ghee, dry fruit, gift boxes
+)
 
 # A festival only lifts the categories it actually touches; everything else
-# gets a mild bump because footfall rises anyway.
+# still gets a mild bump because footfall rises anyway.
 OFF_FESTIVAL_MULTIPLIER = 1.10
+
 
 
 # ---------------------------------------------------------------------------
@@ -107,7 +121,12 @@ class CatalogItem:
 
     @property
     def baseline(self) -> int:
-        return CATEGORY_BASELINE.get(self.category, DEFAULT_BASELINE)
+        """Units of THIS item a normal week needs. See PRICE_BAND_FACTOR."""
+        base = CATEGORY_BASELINE.get(self.category, DEFAULT_BASELINE)
+        for ceiling, factor in PRICE_BAND_FACTOR:
+            if self.mrp < ceiling:
+                return max(1, round(base * factor))
+        return max(1, round(base * 0.30))
 
 
 @dataclass(frozen=True)
@@ -316,13 +335,16 @@ def demand_for(category: str, festival: Optional[Festival]) -> float:
     return OFF_FESTIVAL_MULTIPLIER
 
 
-def target_units(category: str, festival: Optional[Festival]) -> int:
+def target_units(item: CatalogItem, festival: Optional[Festival]) -> int:
     """
     The rules fallback, in one line:
+
         festival demand_multiplier x category baseline
+
+    with the baseline resolved per item (see PRICE_BAND_FACTOR) so a slow-moving
+    premium item does not get a fast-mover's quantity.
     """
-    baseline = CATEGORY_BASELINE.get(category, DEFAULT_BASELINE)
-    return max(1, round(baseline * demand_for(category, festival)))
+    return max(1, round(item.baseline * demand_for(item.category, festival)))
 
 
 # ---------------------------------------------------------------------------
@@ -391,12 +413,14 @@ def status_for(have: int, target: int) -> str:
     Have / Low / Missing / Overstock.
 
     Deliberately blunt, because a shopkeeper reads it in half a second.
+    Overstock needs real headroom (twice the target) — telling someone they have
+    "too much" when they hold one extra bottle of oil is just noise.
     """
     if have <= 0:
         return "Missing"
     if target <= 0:
         return "Have"
-    if have >= round(target * 1.5):
+    if have >= target * 2:
         return "Overstock"
     if have < target:
         return "Low"

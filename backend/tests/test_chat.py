@@ -279,7 +279,7 @@ def test_chat_rejects_blank_message_and_oversized_history():
 # ---------------------------------------------------------------------------
 def test_chat_gemini_hydrates_catalog_strips_unknown_and_retries_without_schema(monkeypatch):
     monkeypatch.setattr(settings, "gemini_api_key", "gem-key")
-    monkeypatch.setattr(settings, "gemini_model", "gemini-2.5-flash")
+    monkeypatch.setattr(settings, "gemini_model", "gemini-3.5-flash-lite")
     monkeypatch.setattr(settings, "gemini_timeout_seconds", 25.0)
 
     calls: list[dict] = []
@@ -368,7 +368,7 @@ def test_chat_gemini_hydrates_catalog_strips_unknown_and_retries_without_schema(
 
 def test_chat_gemini_failure_falls_back_to_rules(monkeypatch):
     monkeypatch.setattr(settings, "gemini_api_key", "gem-key")
-    monkeypatch.setattr(settings, "gemini_model", "gemini-2.5-flash")
+    monkeypatch.setattr(settings, "gemini_model", "gemini-3.5-flash-lite")
 
     async def fail_text_json(*args, **kwargs):
         raise gemini.GeminiError("upstream down")

@@ -77,7 +77,7 @@ def test_scan_schema_brand_is_not_nullable():
 
 def test_gemini_vision_uses_header_skips_thoughts_and_accepts_timeout(monkeypatch):
     monkeypatch.setattr(settings, "gemini_api_key", "secret-gem-key")
-    monkeypatch.setattr(settings, "gemini_model", "gemini-2.5-flash")
+    monkeypatch.setattr(settings, "gemini_model", "gemini-3.5-flash-lite")
 
     captured: dict = {}
 
@@ -113,7 +113,7 @@ def test_gemini_vision_uses_header_skips_thoughts_and_accepts_timeout(monkeypatc
 
 def test_gemini_rejects_max_tokens_and_bad_json_and_sanitizes_http_error(monkeypatch):
     monkeypatch.setattr(settings, "gemini_api_key", "super-secret-token")
-    monkeypatch.setattr(settings, "gemini_model", "gemini-2.5-flash")
+    monkeypatch.setattr(settings, "gemini_model", "gemini-3.5-flash-lite")
 
     # 1. MAX_TOKENS must raise GeminiError
     async def max_tokens_handler(method, url, **kwargs):
@@ -202,7 +202,7 @@ def test_post_scan_retries_once_on_bad_json_or_max_tokens(monkeypatch):
 
 def test_post_scan_falls_back_to_demo_cache_on_non_json_200(monkeypatch):
     monkeypatch.setattr(settings, "gemini_api_key", "key")
-    monkeypatch.setattr(settings, "gemini_model", "gemini-2.5-flash")
+    monkeypatch.setattr(settings, "gemini_model", "gemini-3.5-flash-lite")
 
     async def non_json_handler(method, url, **kwargs):
         return _make_response(200, text_body="not json at all")
@@ -235,7 +235,7 @@ def test_post_scan_oversized_upload_returns_413(monkeypatch):
 # ---------------------------------------------------------------------------
 def test_recommend_gemini_success_enforces_catalog_prices_and_system_instruction(monkeypatch):
     monkeypatch.setattr(settings, "gemini_api_key", "gem-key")
-    monkeypatch.setattr(settings, "gemini_model", "gemini-2.5-flash")
+    monkeypatch.setattr(settings, "gemini_model", "gemini-3.5-flash-lite")
 
     captured: list[dict] = []
 
@@ -297,7 +297,7 @@ def test_recommend_gemini_success_enforces_catalog_prices_and_system_instruction
 
 def test_recommend_gemini_schemaless_retry(monkeypatch):
     monkeypatch.setattr(settings, "gemini_api_key", "gem-key")
-    monkeypatch.setattr(settings, "gemini_model", "gemini-2.5-flash")
+    monkeypatch.setattr(settings, "gemini_model", "gemini-3.5-flash-lite")
 
     gemini_calls: list[dict] = []
 
@@ -344,7 +344,7 @@ def test_recommend_gemini_schemaless_retry(monkeypatch):
 
 def test_recommend_falls_back_to_rules_without_double_running(monkeypatch):
     monkeypatch.setattr(settings, "gemini_api_key", "gem-key")
-    monkeypatch.setattr(settings, "gemini_model", "gemini-2.5-flash")
+    monkeypatch.setattr(settings, "gemini_model", "gemini-3.5-flash-lite")
 
     async def fail_gemini(*args, **kwargs):
         raise gemini.GeminiError("down")
@@ -637,7 +637,7 @@ def test_catalog_regions_for_rajasthan_cities():
 
 def test_gemini_text_json_sends_system_instruction(monkeypatch):
     monkeypatch.setattr(settings, "gemini_api_key", "gem-key")
-    monkeypatch.setattr(settings, "gemini_model", "gemini-2.5-flash")
+    monkeypatch.setattr(settings, "gemini_model", "gemini-3.5-flash-lite")
 
     captured: dict = {}
 

@@ -1,17 +1,37 @@
-export default function Page() {
+"use client";
+
+import { useEffect } from "react";
+import { useRouter } from "next/navigation";
+
+import { planStore, session, shopStore } from "@/lib/session";
+
+/**
+ * Entry point. Sends you to wherever you left off, so a returning shopkeeper
+ * does not have to walk through login and the shop form again.
+ */
+export default function HomePage() {
+  const router = useRouter();
+
+  useEffect(() => {
+    if (!session.get()) {
+      router.replace("/login");
+      return;
+    }
+    if (!shopStore.get()) {
+      router.replace("/shop");
+      return;
+    }
+    if (planStore.get()) {
+      router.replace("/order");
+      return;
+    }
+    router.replace("/scan");
+  }, [router]);
+
   return (
     <main className="app">
-      <header className="topbar">
-        <div className="brand">
-          <strong>Festival Stock Radar</strong>
-          <span className="small muted">Scaffold is live.</span>
-        </div>
-      </header>
-      <div className="box lift">
-        <h1>Setting up.</h1>
-        <p className="muted" style={{ marginTop: 8 }}>
-          Screens are being built. This page confirms the deploy works.
-        </p>
+      <div className="box">
+        <p className="muted">Opening Festival Stock Radar…</p>
       </div>
     </main>
   );

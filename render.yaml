@@ -1,0 +1,34 @@
+# Render blueprint — deploy the FastAPI backend.
+# Dashboard -> New -> Blueprint -> point at this repo.
+# Or create a Web Service manually with:
+#   Root Directory: backend
+#   Build Command:  pip install -r requirements.txt
+#   Start Command:  uvicorn main:app --host 0.0.0.0 --port $PORT
+services:
+  - type: web
+    name: festival-stock-radar-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: ADAPTION_API_KEY
+        sync: false
+      - key: ADAPTION_ENDPOINT
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: FRONTEND_ORIGIN
+        sync: false

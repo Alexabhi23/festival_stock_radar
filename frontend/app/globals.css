@@ -518,6 +518,20 @@ table.order td.name .cat {
   max-width: 88px;
 }
 
+/* Puts the estimate tilde in front of the number: "~232", not "232 ~" */
+.cellwrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+.cellwrap .tilde {
+  font-weight: 800;
+  color: var(--ink-60);
+  cursor: help;
+}
+
 /* Hide the spinner arrows: they are tiny and fiddly on a phone */
 .cell::-webkit-outer-spin-button,
 .cell::-webkit-inner-spin-button {

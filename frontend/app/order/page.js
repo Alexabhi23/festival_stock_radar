@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import AppShell from "@/components/AppShell";
 import { LowMarginFlag, SourceBadge, StatusChip } from "@/components/Chips";
 import { api } from "@/lib/api";
-import { clampInt, estimateRupees, percent, rupees, toNumber } from "@/lib/format";
+import { clampInt, percent, rupees, toNumber } from "@/lib/format";
 import { buildOrderPdf, buildOrderText } from "@/lib/pdf";
 import { downloadBlob, shareOrderPdf } from "@/lib/share";
 import { authToken, planStore, session, shopStore } from "@/lib/session";
@@ -272,39 +272,43 @@ export default function OrderPage() {
                     </td>
 
                     <td className="num">
-                      <input
-                        className="cell"
-                        type="number"
-                        inputMode="decimal"
-                        min={0}
-                        step="0.5"
-                        aria-label={`Buy price for ${row.item}`}
-                        value={row.buy}
-                        onChange={(event) => update(index, "buy", event.target.value)}
-                      />
-                      {row.estimate ? (
-                        <span className="small muted" title="Estimate from your catalog">
-                          ~
-                        </span>
-                      ) : null}
+                      <span className="cellwrap">
+                        {row.estimate ? (
+                          <span className="tilde" title="Estimate from your catalog">
+                            ~
+                          </span>
+                        ) : null}
+                        <input
+                          className="cell"
+                          type="number"
+                          inputMode="decimal"
+                          min={0}
+                          step="0.5"
+                          aria-label={`Buy price for ${row.item}`}
+                          value={row.buy}
+                          onChange={(event) => update(index, "buy", event.target.value)}
+                        />
+                      </span>
                     </td>
 
                     <td className="num">
-                      <input
-                        className="cell"
-                        type="number"
-                        inputMode="decimal"
-                        min={0}
-                        step="0.5"
-                        aria-label={`Sell price for ${row.item}`}
-                        value={row.sell}
-                        onChange={(event) => update(index, "sell", event.target.value)}
-                      />
-                      {row.estimate ? (
-                        <span className="small muted" title="Estimate from your catalog">
-                          ~
-                        </span>
-                      ) : null}
+                      <span className="cellwrap">
+                        {row.estimate ? (
+                          <span className="tilde" title="Estimate from your catalog">
+                            ~
+                          </span>
+                        ) : null}
+                        <input
+                          className="cell"
+                          type="number"
+                          inputMode="decimal"
+                          min={0}
+                          step="0.5"
+                          aria-label={`Sell price for ${row.item}`}
+                          value={row.sell}
+                          onChange={(event) => update(index, "sell", event.target.value)}
+                        />
+                      </span>
                     </td>
 
                     <td className="num mono">

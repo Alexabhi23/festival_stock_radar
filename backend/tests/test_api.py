@@ -198,3 +198,81 @@ def test_scan_rejects_a_non_image_upload():
 @pytest.mark.parametrize("path", ["/", "/health", "/scan/demo"])
 def test_public_endpoints_answer_without_auth(path):
     assert client.get(path).status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# The whole chain, in one test
+# ---------------------------------------------------------------------------
+def test_full_flow_demo_scan_to_saved_order():
+    """
+    scan -> recommend -> order, exactly as the phone does it.
+
+    Each endpoint has its own tests; this one proves they compose and that the
+    numbers survive the handover unchanged.
+    """
+    scan = client.get("/scan/demo").json()
+    assert scan["items"], "the demo shelf must have items to drive the flow"
+
+    plan = client.post(
+        "/recommend",
+        json={
+            "shop": SHOP,
+            "scan": [
+                {
+                    "item": line["item"],
+                    "qty": line["qty"],
+                    "catalog_id": line["catalog_id"],
+                    "catalog_name": line["catalog_name"],
+                    "category": line["category"],
+                    "confidence": line["confidence"],
+                }
+                for line in scan["items"]
+            ],
+            "date": "2026-12-13",
+        },
+    ).json()
+
+    assert plan["source"] in {"adaption", "gemini", "rules"}
+    assert plan["order"], "a plan with nothing to order cannot be sent to a supplier"
+    assert plan["festival"]["name"] == "Christmas"
+
+    saved = client.post(
+        "/order",
+        json={
+            "shop": SHOP,
+            "festival": plan["festival"]["name"],
+            "source": plan["source"],
+            "items": [
+                {
+                    "item": row["item"],
+                    "catalog_id": row["catalog_id"],
+                    "category": row["category"],
+                    "qty": row["qty"],
+                    "buy": row["buy"],
+                    "sell": row["sell"],
+                    "have": row["have"],
+                    "target": row["target"],
+                }
+                for row in plan["order"]
+            ],
+        },
+    ).json()
+
+    # The order table must reproduce the plan's numbers exactly: same rows,
+    # same money. If these drift, the shopkeeper was shown one total and the
+    # supplier would be sent another.
+    assert len(saved["items"]) == len(plan["order"])
+    assert saved["total_buy"] == pytest.approx(plan["summary"]["total_buy"])
+    assert saved["exp_revenue"] == pytest.approx(plan["summary"]["exp_revenue"])
+    assert saved["exp_profit"] == pytest.approx(plan["summary"]["exp_profit"])
+
+    # Every row still carries a real catalog price and a computed margin.
+    for row in saved["items"]:
+        assert row["buy"] > 0
+        assert row["sell"] >= 0
+        assert row["margin"] == round(row["sell"] - row["buy"], 2)
+        assert row["low_margin"] == (row["margin_pct"] < 5.0)
+
+    assert sum(1 for row in saved["items"] if row["low_margin"]) == sum(
+        1 for row in plan["order"] if row["low_margin"]
+    )

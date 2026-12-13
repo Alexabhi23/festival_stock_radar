@@ -1,13 +1,349 @@
 # Festival Stock Radar
 
-**Know what to stock before the festival rush.**
+**Photo your shelf. Know what to stock before the festival. Send the order to your supplier in two taps.**
 
-A phone-first tool for kirana and small-shop owners. Take one photo of your shelf.
-We tell you what is missing, what is low, and what to order for the next festival —
-then make a supplier order PDF you can send on WhatsApp in two taps.
+A phone-first tool for kirana and small-shop owners in India. Take one photo of
+your shelf. Festival Stock Radar tells you what is missing, what is running low,
+and what to order for the next festival in your region — then turns it into a
+supplier purchase order you can share on WhatsApp.
 
-Built for a 48-hour hackathon. Every line of code was written after the start time.
+Built for a 48-hour hackathon. Every line of code was written after the start
+time, and each step of the build is its own commit.
 
 ---
 
-> This README is written in step 10 of the build. See the commits for the full history.
+## The problem
+
+A kirana shop runs on a weekly rhythm. A festival breaks it.
+
+Demand for sweets, dry fruit, pooja items and gifting multiplies in the days
+before Diwali or Christmas. A shopkeeper with no sales system works this out from
+memory, on the morning the supplier's boy is already at the counter. The result
+is the same every year: ghee sells out on day one, and four kilos of a sweet
+nobody wanted sit on the shelf into January.
+
+Festival Stock Radar is the note they would have made, if they had time to make
+it.
+
+## Who it is for
+
+A shop with one counter, one phone, and no software. So:
+
+- **One photo, not a stock-take.** Nobody is going to type 100 items.
+- **Big flat buttons, readable numbers.** Usable standing up, in a hurry.
+- **Simple English, with Hindi labels.** No jargon anywhere in the UI.
+- **Every number is editable.** The app suggests; the shopkeeper decides.
+
+## The flow
+
+```
+login → shop profile → shelf photo → /scan → /recommend → order table → PDF → share
+```
+
+1. **Login.** Email and password via Supabase, or one tap into the demo shop.
+2. **Shop profile.** Name, type, city, supplier name and phone. The city decides
+   which festivals apply — a Kochi shop does not stock for Lohri.
+3. **Shelf photo.** Resized to 1280px on the phone before it is uploaded, so it
+   works on shop wifi.
+4. **`/scan`.** Gemini reads the photo and returns the products and quantities it
+   can see. Each row is fuzzy-matched to the price catalog.
+5. **`/recommend`.** A festival-aware plan: what to order, what to skip, and
+   which "brain" produced it.
+6. **Order table.** Every cell editable, with live margin and a status chip per row.
+7. **PDF + share.** A supplier purchase order showing **buy price only**, shared
+   through the system share sheet or a wa.me link.
+
+## Stack
+
+| Layer | Choice |
+|---|---|
+| Frontend | Next.js 15 (App Router), plain CSS, flexbox, jsPDF |
+| Backend | FastAPI + pydantic v2, Python |
+| Database, auth, storage | Supabase (Postgres + RLS + Storage bucket `shelves`) |
+| Vision | Gemini (`GEMINI_MODEL` from env) |
+| Recommender | Adaption fine-tune → Gemini → deterministic rules |
+| Hosting | Vercel (frontend), Render (backend) |
+
+---
+
+## Run it locally
+
+### 1. Backend
+
+```bash
+cd backend
+python -m venv .venv
+
+# Windows
+.venv\Scripts\activate
+# macOS / Linux
+source .venv/bin/activate
+
+pip install -r requirements.txt
+cp .env.example .env        # Windows: copy .env.example .env
+```
+
+Fill in `backend/.env`. **The app runs with all of it empty** — see
+[demo mode](#demo-mode) below.
+
+```bash
+uvicorn main:app --reload --port 8000
+```
+
+- API: <http://localhost:8000>
+- Interactive docs: <http://localhost:8000/docs>
+- Health: <http://localhost:8000/health>
+
+### 2. Frontend
+
+```bash
+cd frontend
+npm install
+cp .env.example .env.local  # Windows: copy .env.example .env.local
+npm run dev
+```
+
+Open <http://localhost:3000>.
+
+### 3. Supabase
+
+1. Create a project at <https://supabase.com>.
+2. **SQL Editor → New query**, paste all of `backend/supabase_schema.sql`, run it.
+   It is idempotent, so re-running is safe.
+3. **Authentication → Providers → Email**: enable it. For a demo, turn **off**
+   "Confirm email" so a new account can sign in immediately.
+4. **Phone** auth is supported by the schema but needs an SMS provider. Email is
+   enough for the demo.
+5. Copy **Project URL**, **anon key** and **service_role key** into `backend/.env`
+   and the URL + anon key into `frontend/.env.local`.
+
+Verify RLS is on everywhere:
+
+```sql
+select tablename, rowsecurity from pg_tables where schemaname = 'public';
+```
+
+Every row must show `rowsecurity = true`.
+
+### 4. Seed the catalog
+
+```bash
+cd backend
+python seed.py --dry-run   # validates the CSVs, writes nothing
+python seed.py             # writes 101 catalog rows + 28 festivals
+```
+
+### 5. Tests
+
+```bash
+cd backend
+python -m pytest tests -q
+
+cd ../frontend
+npm run verify:pdf
+```
+
+---
+
+## Deploy
+
+### Backend → Render
+
+1. New **Web Service**, connect this repo.
+2. **Root Directory:** `backend`
+3. **Build Command:** `pip install -r requirements.txt`
+4. **Start Command:** `uvicorn main:app --host 0.0.0.0 --port $PORT`
+5. **Health Check Path:** `/health`
+6. Environment variables: everything from `backend/.env.example`.
+   Set `FRONTEND_ORIGIN` to your Vercel URL once you have it.
+
+`render.yaml` in the repo root does all of the above as a Blueprint.
+
+### Frontend → Vercel
+
+1. Import this repo, set **Root Directory** to `frontend`.
+2. Environment variables:
+   - `NEXT_PUBLIC_API_URL` — your Render URL, no trailing slash
+   - `NEXT_PUBLIC_SUPABASE_URL`
+   - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+3. Deploy. Then go back to Render and set `FRONTEND_ORIGIN` to the Vercel URL so
+   CORS lets the browser through. (`*.vercel.app` previews are already allowed.)
+
+> **Order matters:** deploy Render first, put its URL in Vercel, deploy Vercel,
+> then put the Vercel URL back in Render. Both sides need to know each other.
+
+---
+
+## Demo mode
+
+If `SUPABASE_URL` is empty the backend still runs. It reports
+`"demo_mode": true` on `/health`, skips persistence, and returns orders with
+`persisted: false` plus a note. The frontend shows a "Try the demo shop" button
+instead of a login form.
+
+This is deliberate. A hackathon demo should not die because a free-tier project
+paused itself overnight.
+
+---
+
+## How the recommender chain works
+
+`/recommend` tries three things in order and tells you which one answered in the
+`source` field. The UI shows it as a badge on every plan.
+
+| `source` | What ran | When |
+|---|---|---|
+| `adaption` | The fine-tuned Adaption model | `ADAPTION_ENDPOINT` is set and answered within **8s** |
+| `gemini` | Gemini, text-only | Adaption missing, slow or invalid |
+| `rules` | Built-in formula | Both models missing or unusable |
+
+The rules formula is the specification:
+
+```
+target = festival demand_multiplier × category baseline
+qty    = max(0, target − units on the shelf)
+```
+
+Category baselines are scaled per item by price band, because a shop holds ten
+milk pouches and two ghee tins, and both are "Dairy". See `PRICE_BAND_FACTOR` in
+`backend/catalog.py`.
+
+### The rule that shapes the whole design
+
+> **A model decides WHICH items and HOW MANY. Code decides what they COST.**
+
+Adaption and Gemini are both asked for a *plan* — catalog ids and quantities,
+nothing else:
+
+```json
+{ "order": [{ "catalog_id": "curd-400g", "qty": 6, "reason": "Not on your shelf." }],
+  "skip":  [{ "catalog_id": "butter-100g", "reason": "You have 10. That is enough." }] }
+```
+
+`recommender._hydrate()` then fills in buy price, sell price, margin, margin_pct,
+the low-margin flag, the status chip and all three totals from
+`data/catalog.csv`. A model that hallucinates a price cannot reach the screen,
+because prices are never read from a model at all.
+
+Model plans are also validated against the candidate set: an id the app did not
+offer is dropped, and a plan that skips everything falls back to the rules rather
+than showing an empty order.
+
+---
+
+## Adaption honesty note
+
+**The fine-tune learns this app's rule, not real shopkeeper behaviour.**
+
+Every training label in `adaption/out/dataset.jsonl` is produced by
+`recommender.rules_plan()` — the same deterministic formula the app falls back
+to. A model trained on it learns to apply that rule quickly and fluently, in one
+forward pass, without needing the catalog in context. That is a real win: it is
+faster and cheaper than the rules path plus a catalog lookup.
+
+What it does **not** learn is which items actually sell out before Diwali in a
+specific neighbourhood, because we had no sales data. Nobody on this team had 500
+real shop ledgers at hour 12 of a hackathon. If you are judging this and the
+question is "is the model trained on real shop data?", the answer is no.
+
+What *is* real: the 101-item catalog with real prices, the 28-festival calendar
+with regional demand multipliers, the scenario variety, the validation, and the
+three-link fallback chain. The fine-tune is the proof of concept.
+
+Gemini's job in `generate.py` is to invent *scenarios* — a believable shop, city,
+festival and shelf. It never invents the answer.
+
+Full runbook: [`adaption/train.md`](adaption/train.md).
+
+---
+
+## The constraint checklist
+
+| # | Constraint | Where |
+|---|---|---|
+| 1 | Public repo, clear commits, README | 11 commits, one per step |
+| 2 | Strict JSON from Gemini, pydantic validation, retry once | `backend/routes/scan.py`, `backend/models.py` |
+| 3 | Adaption (8s) → Gemini → rules, `source` in the response, badge in the UI | `backend/recommender.py`, `frontend/components/Chips.js` |
+| 4 | Margin, totals, status computed in code, never by a model | `backend/catalog.py`, `backend/routes/order.py` |
+| 5 | Prices from the catalog CSV, `~` on estimates, all cells editable | `data/catalog.csv`, `frontend/app/order/page.js` |
+| 6 | Margin under 5% flagged "low margin" | `catalog.money()`, `frontend/components/Chips.js` |
+| 7 | Image resized client-side to max 1280px | `frontend/lib/resize.js` |
+| 8 | One cached demo scan so the demo survives an API failure | `backend/cache/demo_scan.json`, `GET /scan/demo`, localStorage cache |
+| 9 | Keys only in env vars, RLS on every table | `.env.example`, `backend/supabase_schema.sql` |
+| 10 | `/health` endpoint, frontend pings it on load | `backend/main.py`, `frontend/components/AppShell.js` |
+| 11 | Supplier PDF shows buy price only | `frontend/lib/pdf.js`, asserted by `npm run verify:pdf` |
+
+### Exclusions honoured
+
+No dark/light toggle. No gradients. No glassmorphism. No rounded corners
+(`border-radius: 0` throughout). No scraped price APIs. No WhatsApp Business API.
+No real-time or multi-shop features. No external image-generation APIs.
+
+### Design system
+
+Hand-written CSS, because the Stitch MCP was not available in this environment.
+
+```
+paper #FFF1D6   ink #1B1B1B   haldi #FFC933   mirchi #FF4B3A   pista #8BD17C
+```
+
+Flat 3px ink borders, radius 0, no blur. Buttons jump on hover and press
+(`.btn`, `.btn.cta` with a `hop` animation). Status chips:
+Have = pista, Low = haldi, Missing = mirchi, Overstock = ink.
+
+---
+
+## Project structure
+
+```
+frontend/
+  app/            login, shop, scan, recommend, order pages
+  components/     AppShell (health ping), Chips (status, low-margin, source)
+  lib/            api, session, resize, pdf, share, format, supabase
+  scripts/        verify-pdf.mjs — renders a PDF and reads its text back
+backend/
+  main.py         app, CORS, /health
+  catalog.py      CSV loading, prices, margins, fuzzy matching, festival picker
+  recommender.py  the Adaption → Gemini → rules chain
+  gemini.py       one httpx wrapper over generateContent
+  db.py           Supabase over REST, RLS-respecting
+  seed.py         CSV validation + idempotent seeding
+  routes/         scan.py, recommend.py, order.py
+  cache/          demo_scan.json — the one cached scan
+  tests/          42 tests, no network
+  supabase_schema.sql
+data/
+  catalog.csv     101 kirana items with aliases, MRP and estimated buy price
+  festivals.csv   28 festivals with region, categories and demand multiplier
+adaption/
+  generate.py     500+ row dataset builder
+  train.md        upload and AutoScientist runbook
+```
+
+---
+
+## Known limits
+
+Honest list. See the end of the build log for the current state.
+
+- **Deployment is not done.** The repo ships `render.yaml` and `frontend/vercel.json`
+  and the exact steps above, but no live URLs — deploying needs account access
+  this build did not have.
+- **No live Gemini, Adaption or Supabase run.** Those need keys. Every code path
+  is exercised with the fallbacks instead, and the scan/recommend/order paths are
+  covered by tests that do not need the network.
+- **Festival dates are hand-maintained** in `data/festivals.csv`. They are
+  approximate and not tied to any panchang API.
+- **Price bands are a heuristic.** `PRICE_BAND_FACTOR` infers how fast an item
+  turns over from its price, because there is no sales history. Real transaction
+  data would replace it.
+- **The PDF is Latin-only.** jsPDF's built-in fonts cannot render Devanagari, so
+  product names are transliterated to ASCII. Hindi survives in the WhatsApp text,
+  which is UTF-8.
+- **The wa.me fallback sends text, not the PDF.** Attaching a file to WhatsApp
+  from a web page requires the WhatsApp Business API, which is excluded. The
+  share sheet path does send the real PDF where the browser supports it.
+
+## License
+
+MIT. Do what you like with it.

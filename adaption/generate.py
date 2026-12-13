@@ -81,7 +81,6 @@ SUPPLIERS = [
     "Gupta Distributors", "Shah Wholesale", "Metro Suppliers", "Bansal Traders",
     "Sri Balaji Agencies", "Natarajan & Sons", "Ahuja Wholesale", "Kolkata Traders",
 ]
-SHOP_TYPES = ["Kirana", "General store", "Dairy", "Sweet shop", "Medical", "Other"]
 
 SYSTEM_PROMPT = (
     "You are a stock advisor for a small kirana shop in India. You answer with "

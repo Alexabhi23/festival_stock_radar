@@ -20,7 +20,7 @@ before you present, not during.
 
 **Have a fallback ready.** The demo shelf needs no camera, no Gemini and no
 network to the vision API. If the live scan misbehaves, tap
-**"Try a demo shelf instead"** and keep talking. Nobody notices.
+**"Try a demo shelf instead · डेमो अलमारी देखें"** and keep talking. Nobody notices.
 
 ---
 
@@ -42,7 +42,7 @@ Open `/login`. Point at the health chip.
 > "That chip is a health check. The backend sleeps on a free tier, so we wake it
 > before the shopkeeper taps anything."
 
-Tap **"Try the demo shop"**.
+Tap **"Try the demo shop · डेमो दुकान →"**.
 
 > "No signup for a demo. In production this supports Phone OTP or email and
 > password on Supabase, with a Sign out button in the header."
@@ -54,11 +54,11 @@ Tap **"Try the demo shop"**.
 > "One field matters here: the city. Festivals are regional. A shop in Kochi
 > does not stock for Lohri, and we should not pretend it does."
 
-Tap **Next**.
+Tap **Next: photo your shelf · अलमारी फोटो लें**.
 
 ### 0:55 — The scan (35s)
 
-`/scan`. Tap **Take photo** (or **Try a demo shelf instead**).
+`/scan`. Tap **Take / Pick photo · फोटो चुनें** (or **Try a demo shelf instead · डेमो अलमारी देखें**).
 
 > "One photo. Not a stock-take — nobody is typing a hundred items."
 
@@ -75,13 +75,14 @@ Point at the rows:
 
 ### 1:30 — The plan (40s)
 
-Tap **What should I order?**
+Tap **What should I order? · प्लान देखें**.
 
 `/recommend`. Point at the badge first.
 
-> "That badge is the honest part. It says which brain answered: the trained
-> Adaption model, Gemini, or our built-in rules. Adaption gets eight seconds,
-> then we fall through. The demo you are watching is running the rules link."
+> "That badge is the honest part. It says which brain answered in our live
+> **`Gemini → rules`** chain: **Gemini** or our built-in **Rules** fallback.
+> Live requests go to Gemini with a strict JSON schema; if Gemini is offline
+> or unavailable, it falls back deterministically to the rules formula."
 
 Point at the festival card.
 
@@ -100,7 +101,7 @@ Expand **items you do not need**.
 
 ### 2:10 — The order table (30s)
 
-Tap **Open order table**.
+Tap **Open order table → · ऑर्डर टेबल खोलें**.
 
 > "Every cell is editable. Quantity, buy price, sell price. The tilde means
 > 'this came from our catalog and it is an estimate' — type over it and the
@@ -119,7 +120,7 @@ Point at the milk row.
 
 ### 2:40 — PDF and share (20s)
 
-Tap **Send to supplier**.
+Tap **Send to supplier · सप्लायर को भेजें**.
 
 > "The system share sheet, with a real PDF attached."
 
@@ -142,11 +143,11 @@ Close on this:
 |---|---|---|
 | Health chip says **waking…** | Render cold start | Keep talking. It resolves in 20-50s. |
 | Health chip says **offline · retry** | Backend down or wrong URL | Tap retry. If it stays offline, the demo shelf still renders from the phone's cache. |
-| Scan shows "Live scan is not available" | Gemini missing, rate-limited, or failed twice | This is the designed fallback, not a crash. "Gemini did not answer, so it is showing a saved shelf. Everything after this is live." |
-| Badge says **plan by: Rules** | No Adaption endpoint configured | "Adaption is not wired up in this build, so it fell through to the rules. That is the third link doing its job." |
-| Order save says "not saved" | No Supabase in this build | "Demo mode — it is not saving to an account. The order and the PDF are real." |
-| Share sheet does not appear | Desktop browser without file share | The PDF downloads and a **Open WhatsApp** button appears with the order text already copied. |
-| PDF looks wrong | — | Do not debug live. Tap **Download PDF** and keep moving; the table on screen is the demo. |
+| Scan shows "Live scan is unavailable" | Gemini missing, rate-limited, or failed twice | This is the designed fallback, not a crash. "Gemini did not answer, so it is showing a saved shelf. Everything after this is live." |
+| Badge says **plan by: Rules** | Gemini missing, offline, or returned an empty order | "Gemini did not answer, so it fell through to our built-in festival formula. That is the `Gemini → rules` fallback doing its job." |
+| Banner says **"Order saved."** with *"was not saved — no database is connected."* | No Supabase in this build (demo mode) | "Demo mode — it is not persisting to a cloud account, so it tells you honestly. The order and the PDF are real." |
+| Share sheet does not appear | Desktop browser without file share | The PDF downloads and an **Open WhatsApp · WhatsApp खोलें** button appears with the order text already copied. |
+| PDF looks wrong | — | Do not debug live. Tap **Download PDF · PDF** and keep moving; the table on screen is the demo. |
 
 **Never debug on stage.** Every failure above has a designed path through it.
 Take the path, say what happened in one sentence, and move on.
@@ -161,10 +162,15 @@ learns to apply that rule quickly; it does not learn what actually sells out in 
 specific neighbourhood. We had no sales data. It is written down in the README
 and in `adaption/train.md`.
 
-**"Why three models in a chain?"**
-Latency and honesty. Adaption is fast but we cannot guarantee it is up. Gemini is
-general but slow. The rules always work. Whichever one answered, we say so on
-screen — a badge that lies is worse than no badge.
+**"Why `Gemini → rules` in production when you trained an Adaption model?"**
+On Adaption Labs we fine-tuned **`adaption_qwen3_4b_base_retail_order_decisions_f59b6e39`**
+(Qwen3-4B-Base LoRA) on our 500-row kirana dataset and got an **85.1%
+AutoScientist win-rate gain**. However, Adaption Labs provides dataset APIs and
+downloadable LoRA adapter weights rather than a hosted serverless inference
+endpoint. So in live production, `POST /recommend` routes through **`Gemini → rules`**
+(Gemini with `systemInstruction` + strict JSON schema, falling back to our
+deterministic festival rules), and the badge on screen always reports honestly
+which engine answered.
 
 **"What stops the model from giving a wrong price?"**
 It never gives a price. Models return catalog ids and quantities only. Prices,

@@ -1,6 +1,6 @@
 # Training the Adaption model
 
-This folder builds the 500-row Udaipur/kirana store stock-ordering JSONL dataset (`out/dataset.jsonl`, split 450/50 into `out/train.jsonl` and `out/val.jsonl`) used for our completed Adaption Labs AutoScientist fine-tuning run (**`adaption_qwen3_4b_base_retail_order_decisions_f59b6e39`**).
+This folder builds the 500-row Indian kirana stock-ordering JSONL dataset (`out/dataset.jsonl`, split 450/50 into `out/train.jsonl` and `out/val.jsonl`) covering scenarios across `CITY_REGIONS` (including Udaipur) distilled from `recommender.rules_plan()`. That dataset was augmented and deduplicated on Adaption Labs to run our completed AutoScientist fine-tuning job (**`adaption_qwen3_4b_base_retail_order_decisions_f59b6e39`**, Qwen3-4B-Base LoRA, **85.1% AutoScientist win-rate gain**).
 
 ## Completed run & production routing
 
@@ -136,47 +136,23 @@ slightly from this wording.
    win-rate gain for `adaption_qwen3_4b_base_retail_order_decisions_f59b6e39`). If
    you change the recipe later, change one thing and re-run.
 
-7. **If you self-host the LoRA weights, smoke-test the endpoint first.** Send it
-   one request and check the shape is `{"order": [...], "skip": [...]}` with
-   `catalog_id` values. The backend accepts `order` / `items` / `order_items` /
-   `recommendations` and resolves rows by `catalog_id` or item name, but a
-   completely different shape will be rejected and the chain will quietly fall
-   through to Gemini.
-
 ---
 
-## 3. Production routing vs. optional self-hosted endpoint
-
-### Default production path (`Gemini → rules`)
+## 3. Production routing (`Gemini → rules`)
 
 Because Adaption Labs exports downloadable LoRA weights without a hosted
-serverless inference endpoint, **`ADAPTION_ENDPOINT` is unset in production**.
-Live `POST /recommend` requests route directly to **Gemini** (`gemini.text_json`
-with `responseMimeType="application/json"`), using `systemInstruction`
+serverless inference endpoint, live `POST /recommend` requests in
+`backend/recommender.py` route directly to **Gemini** (`gemini.text_json` with
+`responseMimeType="application/json"`), using `systemInstruction`
 (`"Given shop type, city, date, upcoming festivals and current stock, output a JSON stock order with item, qty, buy, sell, reason, plus a skip list."`)
-and a strict JSON schema (`{"order": [{"item": ..., "qty": ..., "buy": ..., "sell": ..., "reason": ...}], "skip": [...]}`),
-falling back to deterministic `rules` if Gemini is offline or errors.
-
-### Optional: pointing the app at self-hosted LoRA weights
-
-If you serve the downloaded `adaption_qwen3_4b_base_retail_order_decisions_f59b6e39`
-LoRA adapter behind your own OpenAI/HTTP inference endpoint, set in `backend/.env`:
-
-```bash
-ADAPTION_API_KEY=your_key_here
-ADAPTION_ENDPOINT=https://your-self-hosted-endpoint
-ADAPTION_TIMEOUT_SECONDS=8
-```
-
-The 8 second timeout is deliberate (constraint 3). A shopkeeper on a phone will
-not wait longer, and the app falls back through `Gemini → rules`.
+and a strict JSON schema (`{"order": [{"catalog_id": ..., "item": ..., "qty": ..., "buy": ..., "sell": ..., "reason": ...}], "skip": [{"catalog_id": ..., "item": ..., "reason": ...}]}`),
+falling back to deterministic `rules` if Gemini is offline or errors (`Gemini → rules`).
 
 Restart the backend and check `/health`:
 
 ```bash
 curl -s http://localhost:8000/health
 # Production default: "integrations": { "gemini": true, "adaption": false, "supabase": true }
-# With self-hosted endpoint: "integrations": { "gemini": true, "adaption": true, "supabase": true }
 ```
 
 Then run one recommendation and look at `source`:
@@ -184,30 +160,37 @@ Then run one recommendation and look at `source`:
 ```bash
 curl -s -X POST http://localhost:8000/recommend \
   -H "Content-Type: application/json" \
-  -d '{"shop":{"name":"Sharma Kirana","city":"Delhi"},
+  -d '{"shop":{"name":"Mewar Kirana","type":"Kirana","city":"Udaipur"},
        "scan":[{"item":"Atta 5kg","qty":2,"catalog_id":"atta-5kg"}]}'
 ```
 
-`"source": "gemini"` is expected in production. `"source": "adaption"` appears
-only when a self-hosted endpoint is configured and answers within 8s; `"rules"`
+`"source": "gemini"` is expected when `GEMINI_API_KEY` is configured; `"rules"`
 means the deterministic fallback ran — which is the system working as designed,
 not a failure.
 
 ---
 
-## 4. What the backend does with the answer
+## 4. Assistant labels vs. live schema & price hydration
 
-The model returns a **plan**, never prices:
+`adaption/generate.py` trains the LoRA model with compact assistant labels that
+contain **only** `{catalog_id, qty, reason}` in `order` and `{catalog_id, reason}`
+in `skip` — no prices are ever placed in the assistant training labels:
 
 ```json
 { "order": [{ "catalog_id": "curd-400g", "qty": 6, "reason": "..." }],
   "skip":  [{ "catalog_id": "butter-100g", "reason": "..." }] }
 ```
 
-`recommender._hydrate()` then fills in buy price, sell price, margin,
-margin_pct, the low-margin flag, the status chip and all three totals from
+In live production, `POST /recommend` routes to Gemini with `systemInstruction`
+and the strict `PLAN_SCHEMA` (`{catalog_id, item, qty, buy, sell, reason}` for
+`order`, `{catalog_id, item, reason}` for `skip`), because Gemini expects the
+full structured fields on the wire. Regardless of whether the plan came from
+Gemini or `rules`, `recommender._normalise_plan()` reduces the response to
+validated `{catalog_id, qty, reason}` entries and `recommender._hydrate()`
+overrides and fills in buy price, sell price, margin, `margin_pct`, the
+low-margin flag, the status chip, and all three totals deterministically from
 `data/catalog.csv`. A model that returns a wrong price cannot reach the screen,
-because prices are never read from the model at all (constraint 4).
+because prices are never trusted from the model at all (constraint 4).
 
 A plan is also validated against the candidate set: an id the app did not offer
 is dropped, and a plan that skips everything falls back to the rules.
@@ -223,6 +206,7 @@ cd adaption && python generate.py --offline
 ```
 
 then upload the new dataset and start a fresh AutoScientist run. An old
-fine-tune will still answer, but it will only ever name items it saw in
-training, so new products would never be recommended by the Adaption link —
-they would still appear via the Gemini and rules links.
+exported LoRA fine-tune will only ever name items it saw in training, so new
+catalog products would be missing from the offline adapter until retrained —
+in live production (`Gemini → rules`), new products appear immediately because
+both Gemini prompts and `rules_plan()` read `data/catalog.csv` dynamically.

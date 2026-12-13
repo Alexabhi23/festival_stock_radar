@@ -63,7 +63,7 @@ login → shop profile → shelf photo → /scan → /recommend → order table 
 | Database, auth, storage | Supabase (Postgres + RLS + Storage bucket `shelves`) |
 | Vision | Gemini (`GEMINI_MODEL` from env) |
 | Fine-Tuned Model (Offline / Weights) | Adaption Labs **`adaption_qwen3_4b_base_retail_order_decisions_f59b6e39`** (Qwen3-4B-Base LoRA, **85.1% AutoScientist win-rate gain**) |
-| Production Recommender | **Gemini** (`gemini.text_json` → `rules` fallback; optional 8s `ADAPTION_ENDPOINT` hook if LoRA weights are self-hosted) |
+| Production Recommender | **Gemini** (`gemini.text_json` → deterministic `rules` fallback) |
 | Hosting | Vercel (frontend), Render (backend) |
 
 ### Architecture diagram
@@ -72,7 +72,7 @@ login → shop profile → shelf photo → /scan → /recommend → order table 
 Offline Fine-Tuning (Adaption Labs)
 ───────────────────────────────────────────────────────────────────────────────
 adaption/generate.py
-  └─► 500-row Udaipur/kirana JSONL (adaption/out/dataset.jsonl: 450 train / 50 val)
+  └─► 500-row Indian kirana JSONL across CITY_REGIONS incl. Udaipur (adaption/out/dataset.jsonl: 450 train / 50 val)
         └─► Adaption Labs (augmented + deduplicated)
               └─► AutoScientist LoRA run:
                   adaption_qwen3_4b_base_retail_order_decisions_f59b6e39
@@ -87,7 +87,7 @@ Phone shelf photo ─► /scan (Gemini Vision) ─► catalog fuzzy-match
 Shop profile + city + date + shelf scan ──► POST /recommend
                                                   │
       ┌───────────────────────────────────────────┴───────────────────────────────────────────┐
-      │ (ADAPTION_ENDPOINT unset in prod — no hosted Adaption serverless endpoint)            │
+      │ (Live inference routes directly to Gemini; no hosted Adaption serverless endpoint)    │
       ▼                                                                                       │
   [1] Gemini (gemini.text_json, responseMimeType="application/json",                          │
       systemInstruction + strict JSON schema) ──(error/offline)──► [2] Deterministic rules    │
@@ -189,9 +189,11 @@ npm run verify:pdf
 3. **Build Command:** `pip install -r requirements.txt`
 4. **Start Command:** `uvicorn main:app --host 0.0.0.0 --port $PORT`
 5. **Health Check Path:** `/health`
-6. Environment variables: everything from `backend/.env.example`.
-   Set `FRONTEND_ORIGIN` to your Vercel URL once you have it, and optionally
-   set `CORS_ORIGIN_REGEX` (defaults to allowing `*.vercel.app` previews).
+6. Environment variables: configure Gemini and Supabase keys from
+   `backend/.env.example`, and set `FRONTEND_ORIGIN` to your Vercel URL once you
+   have it (optionally set `CORS_ORIGIN_REGEX`, which defaults to allowing
+   `*.vercel.app` previews). Live `/recommend` routes `Gemini → rules` directly,
+   so no Adaption runtime env vars are needed.
 
 `render.yaml` in the repo root does all of the above as a Blueprint.
 
@@ -227,19 +229,18 @@ paused itself overnight.
 
 ### Fine-Tuned Model (Adaption Labs)
 
-We curated a **500-row Udaipur/kirana store stock-ordering JSONL dataset** (`adaption/out/dataset.jsonl`, split **450 / 50** into `adaption/out/train.jsonl` and `adaption/out/val.jsonl`), augmented and deduplicated it on Adaption Labs, and fine-tuned **`adaption_qwen3_4b_base_retail_order_decisions_f59b6e39`** (**Qwen3-4B-Base LoRA**), achieving an **85.1% AutoScientist win-rate gain** on the leaderboard.
+We curated a **500-row Indian kirana store stock-ordering JSONL dataset** across `CITY_REGIONS` including Udaipur (`adaption/out/dataset.jsonl`, split **450 / 50** into `adaption/out/train.jsonl` and `adaption/out/val.jsonl`, distilled from `recommender.rules_plan()`), augmented and deduplicated it on Adaption Labs, and fine-tuned **`adaption_qwen3_4b_base_retail_order_decisions_f59b6e39`** (**Qwen3-4B-Base LoRA**), achieving an **85.1% AutoScientist win-rate gain** on the leaderboard.
 
-### Production Inference (Gemini Fallback)
+### Production Inference (`Gemini → rules`)
 
-Because Adaption Labs only provides dataset APIs and downloadable LoRA adapter weights without a hosted serverless inference endpoint, `ADAPTION_ENDPOINT` is not configured in production. Live application inference (`POST /recommend`) is routed directly to **Gemini** (`gemini.text_json` with `responseMimeType="application/json"`) using the identical behavior prompt (`systemInstruction`: `"Given shop type, city, date, upcoming festivals and current stock, output a JSON stock order with item, qty, buy, sell, reason, plus a skip list."`) and strict JSON schema (`{"order": [{"item": ..., "qty": ..., "buy": ..., "sell": ..., "reason": ...}], "skip": [...]}`), with deterministic built-in `rules` as the offline/error fallback (**`Gemini -> rules`**).
+Because Adaption Labs only provides dataset APIs and downloadable LoRA adapter weights without a hosted serverless inference endpoint, live application inference (`POST /recommend`) routes directly to **Gemini** (`gemini.text_json` with `responseMimeType="application/json"`) using `systemInstruction` (`"Given shop type, city, date, upcoming festivals and current stock, output a JSON stock order with item, qty, buy, sell, reason, plus a skip list."`) and strict JSON schema (`{"order": [{"catalog_id": ..., "item": ..., "qty": ..., "buy": ..., "sell": ..., "reason": ...}], "skip": [{"catalog_id": ..., "item": ..., "reason": ...}]}`), with deterministic built-in `rules` as the offline/error fallback (**`Gemini → rules`**). While `adaption/generate.py` trains the LoRA model with compact `{catalog_id, qty, reason}` assistant labels (no prices), `recommender._hydrate()` overrides any model-returned prices deterministically from `data/catalog.csv`.
 
 `POST /recommend` always reports which engine answered in the `source` field, and the UI displays it as a badge on every plan:
 
 | `source` | What ran | When |
 |---|---|---|
-| `gemini` | Gemini (`gemini.text_json`, strict JSON) | Default live production path (`ADAPTION_ENDPOINT` unset since Adaption Labs has no hosted inference endpoint) |
+| `gemini` | Gemini (`gemini.text_json`, strict JSON) | Default live production path (Adaption Labs exports LoRA weights with no hosted serverless endpoint) |
 | `rules` | Built-in formula | Gemini missing, offline, errored, or returned an empty order |
-| `adaption` | Self-hosted Adaption LoRA endpoint | Optional hook: only runs if you self-host the exported LoRA weights and set `ADAPTION_ENDPOINT` (8s timeout) |
 
 The rules formula is the specification:
 
@@ -256,7 +257,7 @@ milk pouches and two ghee tins, and both are "Dairy". See `PRICE_BAND_FACTOR` in
 
 > **A model decides WHICH items and HOW MANY. Code decides what they COST.**
 
-Whether the plan comes from Gemini, a self-hosted Adaption endpoint, or `rules`,
+Whether the plan comes from Gemini or `rules`,
 the model output is normalized into catalog IDs and quantities (`_normalise_plan()`),
 and `recommender._hydrate()` enforces deterministic buy price, sell price, margin,
 `margin_pct`, the low-margin flag, the status chip, and all three totals from
@@ -288,13 +289,15 @@ question is "is the model trained on real shop data?", the answer is no.
 
 And operationally: Adaption Labs exports downloadable LoRA adapter weights rather
 than hosting a serverless inference endpoint, so the live deployed app does not
-call an Adaption API at runtime — `POST /recommend` routes live inference to
-**Gemini → rules** (while retaining the optional 8s `ADAPTION_ENDPOINT` hook in
-`backend/recommender.py` for self-hosting the downloaded LoRA weights).
+call an Adaption API at runtime — `_try_adaption` was removed from
+`backend/recommender.py` and `POST /recommend` routes live inference directly
+to **Gemini → rules** using the identical behavior `systemInstruction` and strict
+JSON schema.
 
 What *is* real: the 101-item catalog with real prices, the 28-festival calendar
-with regional demand multipliers, the 500-row Udaipur/kirana JSONL dataset, the
-Adaption Labs fine-tune (`adaption_qwen3_4b_base_retail_order_decisions_f59b6e39`),
+with regional demand multipliers, the 500-row Indian kirana JSONL dataset
+(across `CITY_REGIONS`, including Udaipur), the Adaption Labs fine-tune
+(`adaption_qwen3_4b_base_retail_order_decisions_f59b6e39`),
 the deterministic hydration/validation, and the `Gemini → rules` production chain.
 
 Gemini's job in `generate.py` is to invent *scenarios* — a believable shop, city,
@@ -310,13 +313,13 @@ Full runbook: [`adaption/train.md`](adaption/train.md).
 |---|---|---|
 | 1 | Public repo, clear commits, README | 11 commits, one per step |
 | 2 | Strict JSON from Gemini, pydantic validation, retry once | `backend/routes/scan.py`, `backend/models.py` |
-| 3 | Production `Gemini → rules` routing (Adaption LoRA fine-tuned offline; optional 8s `ADAPTION_ENDPOINT` hook if self-hosted), `source` in the response, badge in the UI | `backend/recommender.py`, `frontend/components/Chips.js` |
+| 3 | Live `Gemini → rules` routing (Adaption Labs Qwen3-4B-Base LoRA `adaption_qwen3_4b_base_retail_order_decisions_f59b6e39` fine-tuned offline), `source` in the response, badge in the UI | `backend/recommender.py`, `frontend/components/Chips.js`, `adaption/train.md` |
 | 4 | Margin, totals, status computed in code, never by a model | `backend/catalog.py`, `backend/routes/order.py` |
 | 5 | Prices from the catalog CSV, `~` on estimates, all cells editable | `data/catalog.csv`, `frontend/app/order/page.js` |
 | 6 | Margin under 5% flagged "low margin" | `catalog.money()`, `frontend/components/Chips.js` |
 | 7 | Image resized client-side to max 1280px | `frontend/lib/resize.js` |
 | 8 | One cached demo scan so the demo survives an API failure | `backend/cache/demo_scan.json`, `GET /scan/demo`, localStorage cache |
-| 9 | Keys only in env vars, RLS on every table | `.env.example`, `backend/supabase_schema.sql` |
+| 9 | Keys only in env vars, RLS on every table | `backend/.env.example`, `frontend/.env.example`, `backend/supabase_schema.sql` |
 | 10 | `/health` endpoint, frontend pings it on load | `backend/main.py`, `frontend/components/AppShell.js` |
 | 11 | Supplier PDF shows buy price only | `frontend/lib/pdf.js`, asserted by `npm run verify:pdf` |
 
@@ -351,13 +354,13 @@ frontend/
 backend/
   main.py         app, CORS, /health
   catalog.py      CSV loading, prices, margins, fuzzy matching, festival picker
-  recommender.py  Gemini → rules live recommender (with optional 8s ADAPTION_ENDPOINT hook) and `_hydrate()` pricing
+  recommender.py  Gemini → rules live recommender and `_hydrate()` pricing
   gemini.py       one httpx wrapper over generateContent
   db.py           Supabase over REST, RLS-respecting
   seed.py         CSV validation + idempotent seeding
   routes/         scan.py, recommend.py, order.py
   cache/          demo_scan.json — the one cached scan
-  tests/          43+ tests, no network
+  tests/          83 tests, no network
   supabase_schema.sql
 data/
   catalog.csv     101 kirana items with aliases, MRP and estimated buy price
@@ -382,7 +385,7 @@ Honest list. See the end of the build log for the current state.
   win-rate gain) on Adaption Labs, which provides dataset APIs and downloadable
   LoRA adapter weights rather than a hosted inference endpoint. Live `/recommend`
   traffic therefore routes through `Gemini → rules` unless you self-host the
-  adapter and set `ADAPTION_ENDPOINT`.
+  downloaded LoRA adapter and wire it into `backend/recommender.py`.
 - **No live Gemini or Supabase keys committed.** Keys live in env vars. Every
   code path has an offline fallback (`rules` / demo mode), and the
   scan/recommend/order paths are covered by tests that do not need the network.

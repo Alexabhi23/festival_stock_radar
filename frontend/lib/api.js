@@ -121,7 +121,6 @@ export const api = {
       body: payload,
       token,
       auth: true,
-      timeout: DEFAULT_TIMEOUT_MS,
     }),
 
   saveOrder: (payload, token) =>

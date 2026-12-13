@@ -9,16 +9,15 @@ import KpiStrip from "@/components/KpiStrip";
 import SkeletonBlock from "@/components/SkeletonBlock";
 import { api } from "@/lib/api";
 import { daysLabel, rupees } from "@/lib/format";
-import { ORDER_STATUS_LABEL, formatHistoryTime, mergeOrders } from "@/lib/history";
+import { ORDER_STATUS_LABEL, formatHistoryTime, mergeOrders, mergeScans } from "@/lib/history";
 import {
-  DEMO_SESSION,
-  authToken,
-  clearAllStores,
+  fetchCloudShop,
   orderHistoryStore,
   planStore,
   scanHistoryStore,
   session,
   shopStore,
+  startDemoSession,
 } from "@/lib/session";
 import { getSupabase } from "@/lib/supabase";
 
@@ -52,6 +51,7 @@ export default function HomePage() {
   const [festivals, setFestivals] = useState([]);
   const [festLoading, setFestLoading] = useState(false);
   const [recentOrders, setRecentOrders] = useState([]);
+  const [totalOrdersCount, setTotalOrdersCount] = useState(0);
   const [ordersLoading, setOrdersLoading] = useState(false);
   const [scanCount, setScanCount] = useState(0);
 
@@ -68,7 +68,9 @@ export default function HomePage() {
     setShop(savedShop);
     setDraftPlan(planStore.get());
     setScanCount(scanHistoryStore.list().length);
-    setRecentOrders(mergeOrders([], orderHistoryStore.list()).slice(0, 3));
+    const initialOrders = mergeOrders([], orderHistoryStore.list());
+    setTotalOrdersCount(initialOrders.length);
+    setRecentOrders(initialOrders.slice(0, 3));
     setReady(true);
 
     let alive = true;
@@ -91,53 +93,53 @@ export default function HomePage() {
       if (active.mode === "supabase") {
         setOrdersLoading(true);
         api
-          .listOrders(5, authToken())
+          .listOrders(20)
           .then((cloud) => {
             if (!alive) return;
-            setRecentOrders(mergeOrders(cloud, localOrders).slice(0, 3));
+            const merged = mergeOrders(cloud, localOrders);
+            setTotalOrdersCount(merged.length);
+            setRecentOrders(merged.slice(0, 3));
           })
           .catch(() => {
             if (!alive) return;
-            setRecentOrders(mergeOrders([], localOrders).slice(0, 3));
+            const fallback = mergeOrders([], localOrders);
+            setTotalOrdersCount(fallback.length);
+            setRecentOrders(fallback.slice(0, 3));
           })
           .finally(() => {
             if (alive) setOrdersLoading(false);
           });
+
+        api
+          .listScans(20)
+          .then((cloudScans) => {
+            if (!alive) return;
+            const mergedScans = mergeScans(cloudScans, scanHistoryStore.list());
+            scanHistoryStore.sync(mergedScans);
+            setScanCount(mergedScans.length);
+          })
+          .catch(() => {});
       }
     }
 
-    if (!savedShop && active.mode === "supabase") {
-      const supabase = getSupabase();
-      if (supabase) {
-        supabase
-          .from("shops")
-          .select("*")
-          .maybeSingle()
-          .then(({ data }) => {
-            if (!alive) return;
-            if (data && data.name) {
-              const profile = {
-                name: data.name || "",
-                type: data.type || "Kirana",
-                city: data.city || "",
-                supplier_name: data.supplier_name || "",
-                supplier_phone: data.supplier_phone || "",
-              };
-              shopStore.set(profile);
-              setShop(profile);
-              loadDashboardData(profile.city);
-            } else {
-              loadDashboardData("");
-            }
-          })
-          .catch(() => {
-            if (alive) loadDashboardData("");
-          });
-      } else {
-        loadDashboardData("");
-      }
-    } else {
-      loadDashboardData(savedShop?.city || "");
+    if (savedShop) {
+      loadDashboardData(savedShop.city || "");
+    }
+
+    if (active.mode === "supabase") {
+      fetchCloudShop(getSupabase(), active.userId).then((profile) => {
+        if (!alive) return;
+        if (profile) {
+          setShop(profile);
+          if (!savedShop || profile.city !== savedShop.city) {
+            loadDashboardData(profile.city || "");
+          }
+        } else if (!savedShop) {
+          loadDashboardData("");
+        }
+      });
+    } else if (!savedShop) {
+      loadDashboardData("");
     }
 
     const onPlanUpdated = () => {
@@ -150,16 +152,6 @@ export default function HomePage() {
       window.removeEventListener("fsr:plan-updated", onPlanUpdated);
     };
   }, []);
-
-  function startDemoShop() {
-    const supabase = getSupabase();
-    if (supabase) {
-      supabase.auth.signOut().catch(() => {});
-    }
-    clearAllStores();
-    session.set(DEMO_SESSION);
-    router.push("/shop");
-  }
 
   function openChatHelper() {
     if (typeof window !== "undefined") {
@@ -199,7 +191,7 @@ export default function HomePage() {
                 <Link href="/login" className="btn cta">
                   Login / Sign up · लॉगिन
                 </Link>
-                <button type="button" className="btn pista" onClick={startDemoShop}>
+                <button type="button" className="btn pista" onClick={() => startDemoSession(router)}>
                   Try Demo Shop · डेमो दुकान
                 </button>
               </div>
@@ -317,8 +309,8 @@ export default function HomePage() {
               {
                 label: "Saved History",
                 hindi: "सहेजा इतिहास",
-                value: String(recentOrders.length + scanCount),
-                sub: `${recentOrders.length} orders · ${scanCount} scans`,
+                value: String(totalOrdersCount + scanCount),
+                sub: `${totalOrdersCount} orders · ${scanCount} scans`,
                 tone: "paper",
               },
             ]}
@@ -445,7 +437,7 @@ export default function HomePage() {
                   <div className="row between">
                     <strong>History</strong>
                     <span className="chip ghost small">
-                      {recentOrders.length + scanCount} saved
+                      {totalOrdersCount + scanCount} saved
                     </span>
                   </div>
                   <span className="hindi">इतिहास</span>

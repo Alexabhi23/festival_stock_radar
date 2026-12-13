@@ -10,7 +10,7 @@
  * The UI says which one you are in. It never pretends a demo order was saved.
  */
 
-import { getFreshAccessToken } from "./supabase";
+import { getFreshAccessToken, getSupabase } from "./supabase";
 
 const SESSION_KEY = "fsr.session.v1";
 const SHOP_KEY = "fsr.shop.v1";
@@ -56,7 +56,6 @@ export const session = {
   get: () => read(SESSION_KEY),
   set: (value) => write(SESSION_KEY, value),
   clear: () => write(SESSION_KEY, null),
-  isDemo: () => read(SESSION_KEY)?.mode !== "supabase",
 };
 
 export const shopStore = {
@@ -141,6 +140,11 @@ export const scanHistoryStore = {
     write(SCAN_HISTORY_KEY, next);
     return next;
   },
+  sync: (entries) => {
+    const list = Array.isArray(entries) ? entries.slice(0, MAX_SCAN_HISTORY) : [];
+    write(SCAN_HISTORY_KEY, list);
+    return list;
+  },
   clear: () => write(SCAN_HISTORY_KEY, null),
 };
 
@@ -192,4 +196,41 @@ export async function getFreshToken() {
     return fresh;
   }
   return current.token || null;
+}
+
+export async function fetchCloudShop(supabase, userId) {
+  const client = supabase || getSupabase();
+  if (!client || !userId) return null;
+  try {
+    const { data, error } = await client
+      .from("shops")
+      .select("*")
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (error || !data || !data.name) return null;
+
+    const profile = {
+      name: data.name || "",
+      type: data.type || "Kirana",
+      city: data.city || "",
+      supplier_name: data.supplier_name || "",
+      supplier_phone: data.supplier_phone || "",
+    };
+    shopStore.set(profile);
+    return profile;
+  } catch {
+    return null;
+  }
+}
+
+export function startDemoSession(router) {
+  const supabase = getSupabase();
+  if (supabase) {
+    supabase.auth.signOut().catch(() => {});
+  }
+  clearAllStores();
+  session.set(DEMO_SESSION);
+  if (router) {
+    router.push("/shop");
+  }
 }

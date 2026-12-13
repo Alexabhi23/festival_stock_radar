@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import AppShell from "@/components/AppShell";
-import { DEMO_SESSION, clearAllStores, session, shopStore } from "@/lib/session";
+import { normalizeIndianPhone } from "@/lib/format";
+import { clearAllStores, fetchCloudShop, session, shopStore, startDemoSession } from "@/lib/session";
 import { getSupabase, supabaseConfigured } from "@/lib/supabase";
 
 /** Supabase speaks error codes; shopkeepers speak sentences. */
@@ -39,20 +40,6 @@ function plainError(message) {
     return "Too many tries. Wait a minute and try again.";
   }
   return message || "Could not sign in. Please try again.";
-}
-
-/** Auto-normalize 10-digit Indian mobile numbers to +91XXXXXXXXXX. */
-function normalizeIndianPhone(raw) {
-  const trimmed = String(raw || "").trim();
-  if (!trimmed) return null;
-  const cleaned = trimmed.replace(/[\s\-()]/g, "");
-  if (/^\+\d{10,15}$/.test(cleaned)) return cleaned;
-
-  const digits = cleaned.replace(/\D/g, "");
-  if (digits.length === 10) return `+91${digits}`;
-  if (digits.length === 11 && digits.startsWith("0")) return `+91${digits.slice(1)}`;
-  if (digits.length === 12 && digits.startsWith("91")) return `+${digits}`;
-  return null;
 }
 
 export default function LoginPage() {
@@ -97,21 +84,10 @@ export default function LoginPage() {
       token: supaSession.access_token,
     });
 
-    try {
-      const { data: cloudShop } = await supabase.from("shops").select("*").maybeSingle();
-      if (cloudShop && cloudShop.name) {
-        shopStore.set({
-          name: cloudShop.name || "",
-          type: cloudShop.type || "Kirana",
-          city: cloudShop.city || "",
-          supplier_name: cloudShop.supplier_name || "",
-          supplier_phone: cloudShop.supplier_phone || "",
-        });
-        router.push("/scan");
-        return;
-      }
-    } catch {
-      // Cloud shop lookup failed — fall back to /shop form.
+    const profile = await fetchCloudShop(supabase, user?.id);
+    if (profile) {
+      router.push("/scan");
+      return;
     }
 
     router.push("/shop");
@@ -275,16 +251,6 @@ export default function LoginPage() {
     } finally {
       setBusy(false);
     }
-  }
-
-  function continueAsDemo() {
-    const supabase = getSupabase();
-    if (supabase) {
-      supabase.auth.signOut().catch(() => {});
-    }
-    clearAllStores();
-    session.set(DEMO_SESSION);
-    router.push("/shop");
   }
 
   return (
@@ -542,7 +508,7 @@ export default function LoginPage() {
               Test the shelf scanner, festival planner, chatbot, and buy-price-only supplier PDF
               right away on this device.
             </p>
-            <button type="button" className="btn block paper" onClick={continueAsDemo}>
+            <button type="button" className="btn block paper" onClick={() => startDemoSession(router)}>
               Try the demo shop · डेमो दुकान →
             </button>
           </div>

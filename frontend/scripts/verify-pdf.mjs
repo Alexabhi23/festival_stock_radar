@@ -52,13 +52,9 @@ function pdfText(bytes) {
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 
-async function loadModule(relativePath, alias) {
+async function loadModule(relativePath) {
   const source = await readFile(path.join(ROOT, relativePath), "utf8");
-  let code = source.replace(/\bfrom "\.\/([a-z]+)"/g, 'from "./$1.mjs"');
-  for (const [from, to] of Object.entries(alias || {})) {
-    code = code.split(from).join(to);
-  }
-  return code;
+  return source.replace(/\bfrom "\.\/([a-z]+)"/g, 'from "./$1.mjs"');
 }
 
 async function main() {

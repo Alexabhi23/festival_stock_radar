@@ -5,12 +5,13 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import AppShell from "@/components/AppShell";
-import { LowMarginFlag, SourceBadge, StatusChip } from "@/components/Chips";
+import { LowMarginFlag, SourceBadge, SpinnerIcon, StatusChip } from "@/components/Chips";
 import EmptyStateCard from "@/components/EmptyStateCard";
 import SkeletonBlock from "@/components/SkeletonBlock";
 import { api } from "@/lib/api";
 import { daysLabel, estimateRupees, percent, rupees } from "@/lib/format";
-import { authToken, planStore, scanStore, session, shopStore } from "@/lib/session";
+import { toScanPayload } from "@/lib/plan";
+import { planStore, scanStore, session, shopStore } from "@/lib/session";
 
 export default function RecommendPage() {
   const router = useRouter();
@@ -68,22 +69,11 @@ export default function RecommendPage() {
     setBusy(true);
     setError("");
     try {
-      const matchedItems = scan.items.filter((line) => line.matched !== false);
-      const next = await api.recommend(
-        {
-          shop,
-          scan: matchedItems.map((line) => ({
-            item: line.item,
-            qty: line.qty,
-            catalog_id: line.catalog_id,
-            catalog_name: line.catalog_name,
-            category: line.category,
-            confidence: line.confidence,
-          })),
-          festival: nextFestival || null,
-        },
-        authToken()
-      );
+      const next = await api.recommend({
+        shop,
+        scan: toScanPayload(scan.items),
+        festival: nextFestival || null,
+      });
       planStore.set(next);
       setPlan(next);
       setFestival(next.festival?.name || "");
@@ -206,18 +196,7 @@ export default function RecommendPage() {
 
           {busy ? (
             <div className="banner" role="status" aria-live="polite">
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                className="spin"
-                aria-hidden="true"
-                style={{ flex: "none", marginTop: 2 }}
-              >
-                <rect x="3" y="3" width="18" height="18" stroke="#1B1B1B" strokeWidth="3" />
-                <rect x="3" y="3" width="8" height="8" fill="#1B1B1B" />
-              </svg>
+              <SpinnerIcon style={{ flex: "none", marginTop: 2 }} />
               <span>Updating plan… · योजना अपडेट हो रही है…</span>
             </div>
           ) : null}

@@ -13,14 +13,14 @@ import { api } from "@/lib/api";
 import { clampInt, percent, rupees, toNumber } from "@/lib/format";
 import { buildOrderPdf, buildOrderText } from "@/lib/pdf";
 import {
-  buildOrderRow,
+  addItemToPlanStore,
   computeRowMetrics,
   ensureManualPlan,
+  orderToPdfItems,
   recomputePlanSummary,
 } from "@/lib/plan";
 import { downloadBlob, shareOrderPdf } from "@/lib/share";
 import {
-  authToken,
   orderHistoryStore,
   planStore,
   session,
@@ -69,6 +69,7 @@ export default function OrderPage() {
   const [shareInfo, setShareInfo] = useState(null);
   const [error, setError] = useState("");
   const localDraftIdRef = useRef(`local-draft-${Date.now().toString(36)}`);
+  const planOrderIdRef = useRef(null);
 
   const syncFromStore = useCallback(() => {
     const savedPlan = planStore.get();
@@ -108,8 +109,15 @@ export default function OrderPage() {
     }
     setPlan(savedPlan);
     setRows((savedPlan.order || []).map(toDraftRow));
+    planOrderIdRef.current = savedPlan.order_id || null;
 
-    const onPlanUpdated = () => {
+    const onPlanUpdated = (event) => {
+      const nextPlan = planStore.get();
+      const nextOrderId = nextPlan?.order_id || null;
+      if (event?.detail?.action !== "add-item" || nextOrderId !== planOrderIdRef.current) {
+        localDraftIdRef.current = `local-draft-${Date.now().toString(36)}`;
+      }
+      planOrderIdRef.current = nextOrderId;
       syncFromStore();
       setSaved(null);
       setSaveWarning("");
@@ -119,24 +127,12 @@ export default function OrderPage() {
   }, [router, syncFromStore]);
 
   const totals = useMemo(() => {
-    let totalBuy = 0;
-    let revenue = 0;
-    let lowMarginCount = 0;
-
-    for (const row of rows) {
-      const computed = computeRowMetrics(row.buy, row.sell);
-      const qty = clampInt(row.qty, 0, 99999);
-      totalBuy += qty * computed.buy;
-      revenue += qty * computed.sell;
-      if (qty > 0 && computed.lowMargin) lowMarginCount += 1;
-    }
-
-    const round = (value) => Math.round(value * 100) / 100;
+    const summary = recomputePlanSummary(rows);
     return {
-      totalBuy: round(totalBuy),
-      revenue: round(revenue),
-      profit: round(revenue - totalBuy),
-      lowMarginCount,
+      totalBuy: summary.total_buy,
+      revenue: summary.exp_revenue,
+      profit: summary.exp_profit,
+      lowMarginCount: summary.low_margin_count,
       units: rows.reduce((sum, row) => sum + clampInt(row.qty, 0, 99999), 0),
     };
   }, [rows]);
@@ -222,29 +218,7 @@ export default function OrderPage() {
 
   function handleAddCatalogItem(entry) {
     setError("");
-    const targetName = entry.item.trim().toLowerCase();
-    const existingIndex = rows.findIndex((row) => {
-      if (entry.catalog_id && row.catalog_id) {
-        return row.catalog_id === entry.catalog_id;
-      }
-      return String(row.item || "").trim().toLowerCase() === targetName;
-    });
-
-    let nextRows;
-    if (existingIndex >= 0) {
-      nextRows = rows.map((row, idx) => {
-        if (idx !== existingIndex) return row;
-        const nextQty = clampInt((row.qty || 0) + 1, 1, 99999);
-        return { ...row, qty: nextQty, qtyInput: String(nextQty) };
-      });
-    } else {
-      nextRows = [...rows, toDraftRow(buildOrderRow(entry, 1))];
-    }
-
-    setRows(nextRows);
-    persistPlanDraft(nextRows);
-    setSaved(null);
-    setSaveWarning("");
+    addItemToPlanStore(entry, 1);
   }
 
   /** Every active row (qty > 0) as the PDF and the backend need it. */
@@ -267,7 +241,8 @@ export default function OrderPage() {
   }
 
   function recordOrderHistory({ orderId, items, status = "draft", response = null }) {
-    const id = response?.order_id || orderId || saved?.order_id || localDraftIdRef.current;
+    const id =
+      response?.order_id || orderId || saved?.order_id || plan?.order_id || localDraftIdRef.current;
     orderHistoryStore.upsert({
       order_id: id,
       created_at: response?.created_at || saved?.created_at || new Date().toISOString(),
@@ -278,7 +253,7 @@ export default function OrderPage() {
       total_buy: response?.total_buy ?? totals.totalBuy,
       exp_revenue: response?.exp_revenue ?? totals.revenue,
       exp_profit: response?.exp_profit ?? totals.profit,
-      persisted: Boolean(response?.persisted ?? saved?.persisted),
+      persisted: Boolean(response?.persisted ?? saved?.persisted ?? plan?.persisted),
       shop,
     });
     return id;
@@ -289,15 +264,12 @@ export default function OrderPage() {
     if (!lines.length) {
       throw new Error("Add at least 1 unit to order first.");
     }
-    const response = await api.saveOrder(
-      {
-        shop,
-        festival: plan?.festival?.name || null,
-        source: plan?.source || "rules",
-        items: lines,
-      },
-      authToken()
-    );
+    const response = await api.saveOrder({
+      shop,
+      festival: plan?.festival?.name || null,
+      source: plan?.source || "rules",
+      items: lines,
+    });
     setSaved(response);
     setSaveWarning("");
     recordOrderHistory({
@@ -331,10 +303,12 @@ export default function OrderPage() {
    * waits for the API — so if Render is asleep or the network is gone, the
    * shopkeeper can still print or share the order.
    */
-  async function makePdf(orderId = saved?.order_id || "draft") {
+  async function makePdf(
+    orderId = saved?.order_id || plan?.order_id || localDraftIdRef.current
+  ) {
     return buildOrderPdf({
       shop,
-      items: orderLines().map((line) => ({ item: line.item, qty: line.qty, buy: line.buy })),
+      items: orderToPdfItems(orderLines()),
       festival: plan?.festival?.name,
       orderId,
     });
@@ -349,13 +323,14 @@ export default function OrderPage() {
     setSending("pdf");
     setError("");
     try {
-      const { blob, filename } = await makePdf();
+      const orderId = saved?.order_id || plan?.order_id || localDraftIdRef.current;
+      const { blob, filename } = await makePdf(orderId);
       downloadBlob(blob, filename);
       setShareInfo({ method: "downloaded" });
       recordOrderHistory({
-        orderId: saved?.order_id || localDraftIdRef.current,
+        orderId,
         items: lines,
-        status: saved?.status || "draft",
+        status: saved?.status || plan?.status || "draft",
       });
     } catch (caught) {
       setError(caught.message || "Could not make the PDF.");
@@ -379,7 +354,7 @@ export default function OrderPage() {
     try {
       // Best effort: save first so the PDF carries the real order_id whenever
       // the backend is reachable, without ever blocking PDF creation or share.
-      let orderId = saved?.order_id || localDraftIdRef.current;
+      let orderId = saved?.order_id || plan?.order_id || localDraftIdRef.current;
       let savedResponse = saved;
       try {
         savedResponse = await persistOrder();
@@ -397,7 +372,7 @@ export default function OrderPage() {
       const { blob, filename } = await makePdf(orderId);
       const text = buildOrderText({
         shop,
-        items: lines.map((line) => ({ item: line.item, qty: line.qty, buy: line.buy })),
+        items: orderToPdfItems(lines),
         festival: plan?.festival?.name,
       });
 
@@ -417,7 +392,7 @@ export default function OrderPage() {
           response: savedResponse,
         });
         if (savedResponse?.persisted && !String(orderId).startsWith("local-")) {
-          api.updateOrderStatus(orderId, "sent", authToken()).catch(() => {});
+          api.updateOrderStatus(orderId, "sent").catch(() => {});
         }
       }
     } catch (caught) {

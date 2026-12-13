@@ -241,10 +241,6 @@ small,
   flex-wrap: wrap;
 }
 
-.spacer {
-  flex: 1;
-}
-
 /* ---------- Flat boxes ---------------------------------------------------- */
 
 .box {
@@ -252,10 +248,6 @@ small,
   border: var(--border);
   border-radius: 0;
   padding: var(--pad);
-}
-
-.box.flat {
-  box-shadow: none;
 }
 
 .box.lift {
@@ -272,10 +264,6 @@ small,
 
 .box.pista {
   background: var(--pista);
-}
-
-.box.mirchi {
-  background: var(--mirchi);
 }
 
 .box.ink {
@@ -381,16 +369,8 @@ small,
 .btn.pista {
   background: var(--pista);
 }
-.btn.mirchi {
-  background: var(--mirchi);
-  color: var(--ink);
-}
 .btn.paper {
   background: var(--card);
-}
-.btn.ink {
-  background: var(--ink);
-  color: var(--paper);
 }
 
 /* ---------- Chips --------------------------------------------------------- */
@@ -689,19 +669,6 @@ table.order td.name .cat {
   margin: 4px 0;
 }
 
-.pill-row {
-  display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  padding-bottom: 4px;
-  -webkit-overflow-scrolling: touch;
-  scrollbar-width: none;
-}
-
-.pill-row::-webkit-scrollbar {
-  display: none;
-}
-
 .steps {
   display: flex;
   flex-wrap: wrap;
@@ -928,15 +895,6 @@ table.order td.name .cat {
   background: var(--pista);
 }
 
-.kpi-tile.ink {
-  background: var(--ink);
-  color: var(--paper);
-}
-
-.kpi-tile.ink .muted {
-  color: rgba(255, 241, 214, 0.72);
-}
-
 .hero-split {
   display: flex;
   flex-direction: column;
@@ -1056,11 +1014,6 @@ table.order td.name .cat {
 
 .seg-btn.pista.active {
   background: var(--pista);
-}
-
-.seg-btn.ink.active {
-  background: var(--ink);
-  color: var(--paper);
 }
 
 .prefix-group {

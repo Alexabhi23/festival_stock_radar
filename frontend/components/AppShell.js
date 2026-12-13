@@ -89,7 +89,7 @@ function HealthDot({ health }) {
   const live = integrations.gemini ? "live scan on" : "demo shelf only";
 
   return (
-    <span className="chip have small" title={`Gemini: ${integrations.gemini}; Adaption: ${integrations.adaption}; Supabase: ${integrations.supabase}`}>
+    <span className="chip have small" title={`Gemini: ${integrations.gemini}; Supabase: ${integrations.supabase}`}>
       <span className="status-sq ok" aria-hidden="true" />
       ready · {live}
     </span>

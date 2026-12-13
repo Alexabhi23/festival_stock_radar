@@ -3,11 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 
-import { LowMarginFlag, SourceBadge, StatusChip } from "@/components/Chips";
+import { LowMarginFlag, SourceBadge, SpinnerIcon, StatusChip } from "@/components/Chips";
 import { api } from "@/lib/api";
-import { estimateRupees, percent } from "@/lib/format";
-import { addItemToPlanStore, normalizeCatalogEntry } from "@/lib/plan";
-import { authToken, planStore, scanStore, shopStore } from "@/lib/session";
+import { clampInt, estimateRupees, percent } from "@/lib/format";
+import { addItemToPlanStore, normalizeCatalogEntry, toScanPayload } from "@/lib/plan";
+import { planStore, scanStore, shopStore } from "@/lib/session";
 
 const WELCOME_MESSAGE = {
   id: "welcome",
@@ -72,22 +72,6 @@ function RadarChatIcon() {
       <rect x="7" y="8" width="2.5" height="2.5" fill="#1B1B1B" />
       <rect x="11" y="8" width="2.5" height="2.5" fill="#1B1B1B" />
       <rect x="15" y="8" width="2.5" height="2.5" fill="#1B1B1B" />
-    </svg>
-  );
-}
-
-function SpinnerIcon() {
-  return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill="none"
-      className="spin"
-      aria-hidden="true"
-    >
-      <rect x="3" y="3" width="18" height="18" stroke="#1B1B1B" strokeWidth="3" />
-      <rect x="3" y="3" width="8" height="8" fill="#1B1B1B" />
     </svg>
   );
 }
@@ -171,18 +155,7 @@ export default function ChatDrawer({ hasDock = false }) {
       const currentScan = scanStore.get();
       const currentPlan = planStore.get();
 
-      const scanPayload = Array.isArray(currentScan?.items)
-        ? currentScan.items
-            .filter((line) => line && line.matched !== false && line.item)
-            .map((line) => ({
-              item: String(line.item),
-              qty: Math.max(0, Math.min(9999, Math.round(Number(line.qty) || 0))),
-              catalog_id: line.catalog_id || null,
-              catalog_name: line.catalog_name || null,
-              category: line.category || null,
-              confidence: Math.max(0, Math.min(1, Number(line.confidence) || 0)),
-            }))
-        : [];
+      const scanPayload = toScanPayload(currentScan?.items);
 
       const orderPayload = Array.isArray(currentPlan?.order)
         ? currentPlan.order
@@ -191,25 +164,22 @@ export default function ChatDrawer({ hasDock = false }) {
               item: String(row.item),
               catalog_id: row.catalog_id || null,
               category: row.category || null,
-              qty: Math.max(0, Math.min(99999, Math.round(Number(row.qty) || 0))),
+              qty: clampInt(row.qty, 0, 99999),
               buy: Math.max(0, Number(row.buy) || 0),
               sell: Math.max(0, Number(row.sell) || 0),
-              have: row.have != null ? Math.max(0, Math.round(Number(row.have) || 0)) : null,
-              target: row.target != null ? Math.max(0, Math.round(Number(row.target) || 0)) : null,
+              have: row.have != null ? clampInt(row.have, 0, 99999) : null,
+              target: row.target != null ? clampInt(row.target, 0, 99999) : null,
             }))
         : [];
 
-      const res = await api.chat(
-        {
-          message: text.slice(0, 500),
-          history: historyPayload,
-          shop: currentShop?.name ? currentShop : null,
-          scan: scanPayload,
-          festival: currentPlan?.festival?.name || null,
-          order: orderPayload,
-        },
-        authToken()
-      );
+      const res = await api.chat({
+        message: text.slice(0, 500),
+        history: historyPayload,
+        shop: currentShop?.name ? currentShop : null,
+        scan: scanPayload,
+        festival: currentPlan?.festival?.name || null,
+        order: orderPayload,
+      });
 
       const replyText =
         res?.reply ||

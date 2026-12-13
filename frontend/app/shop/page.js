@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import AppShell from "@/components/AppShell";
-import { session, shopStore } from "@/lib/session";
+import { normalizeIndianPhone } from "@/lib/format";
+import { fetchCloudShop, session, shopStore } from "@/lib/session";
 import { getSupabase } from "@/lib/supabase";
 
 const SHOP_TYPES = [
@@ -38,49 +39,36 @@ export default function ShopPage() {
   const [error, setError] = useState("");
   const [warning, setWarning] = useState("");
   const [busy, setBusy] = useState(false);
+  const dirtyRef = useRef(false);
 
   useEffect(() => {
     const current = session.get();
     if (!current) {
       router.replace("/login");
-      return;
+      return undefined;
     }
     const saved = shopStore.get();
     if (saved) {
       setForm({ ...EMPTY, ...saved });
       setHasExistingShop(true);
-      return;
     }
 
-    const supabase = getSupabase();
-    if (current.mode === "supabase" && supabase) {
+    if (current.mode === "supabase") {
       let alive = true;
-      supabase
-        .from("shops")
-        .select("*")
-        .maybeSingle()
-        .then(({ data }) => {
-          if (!alive || !data || !data.name) return;
-          const profile = {
-            ...EMPTY,
-            name: data.name || "",
-            type: data.type || "Kirana",
-            city: data.city || "",
-            supplier_name: data.supplier_name || "",
-            supplier_phone: data.supplier_phone || "",
-          };
-          shopStore.set(profile);
-          setForm(profile);
-          setHasExistingShop(true);
-        })
-        .catch(() => {});
+      fetchCloudShop(getSupabase(), current.userId).then((profile) => {
+        if (!alive || !profile || dirtyRef.current) return;
+        setForm({ ...EMPTY, ...profile });
+        setHasExistingShop(true);
+      });
       return () => {
         alive = false;
       };
     }
+    return undefined;
   }, [router]);
 
   function update(field, value) {
+    dirtyRef.current = true;
     setForm((current) => ({ ...current, [field]: value }));
   }
 
@@ -94,18 +82,25 @@ export default function ShopPage() {
       return;
     }
 
-    const digits = form.supplier_phone.replace(/\D/g, "");
-    if (form.supplier_phone && digits.length !== 10 && digits.length !== 12) {
-      setError("Supplier phone should be 10 digits.");
+    const rawPhone = form.supplier_phone.trim();
+    const normalizedPhone = rawPhone ? normalizeIndianPhone(rawPhone) : null;
+    if (rawPhone && !normalizedPhone) {
+      setError("Supplier phone should be a valid 10-digit Indian mobile number.");
       return;
     }
+
+    const storedPhone = normalizedPhone
+      ? normalizedPhone.startsWith("+91") && normalizedPhone.length === 13
+        ? normalizedPhone.slice(3)
+        : normalizedPhone
+      : "";
 
     const profile = {
       ...form,
       name: form.name.trim(),
       city: form.city.trim(),
       supplier_name: form.supplier_name.trim(),
-      supplier_phone: digits.slice(-10),
+      supplier_phone: storedPhone,
     };
 
     setBusy(true);
@@ -149,6 +144,8 @@ export default function ShopPage() {
 
     router.push("/scan");
   }
+
+  const hasValidPhone = Boolean(normalizeIndianPhone(form.supplier_phone));
 
   return (
     <AppShell
@@ -248,14 +245,10 @@ export default function ShopPage() {
             <div className="row between wrap">
               <strong>2. Supplier &amp; WhatsApp · सप्लायर</strong>
               <span
-                key={String(form.supplier_phone.replace(/\D/g, "").length >= 10)}
-                className={`chip small stamp-pop ${
-                  form.supplier_phone.replace(/\D/g, "").length >= 10 ? "have" : "ghost"
-                }`}
+                key={String(hasValidPhone)}
+                className={`chip small stamp-pop ${hasValidPhone ? "have" : "ghost"}`}
               >
-                {form.supplier_phone.replace(/\D/g, "").length >= 10
-                  ? "WhatsApp Ready ✓"
-                  : "Optional"}
+                {hasValidPhone ? "WhatsApp Ready ✓" : "Optional"}
               </span>
             </div>
 
@@ -313,14 +306,8 @@ export default function ShopPage() {
           <div className="box haldi lift stack" style={{ gap: 8 }}>
             <div className="row between wrap">
               <span className="label">Order card preview · ऑर्डर कार्ड</span>
-              <span
-                className={`chip small ${
-                  form.supplier_phone.replace(/\D/g, "").length >= 10 ? "have" : "ghost"
-                }`}
-              >
-                {form.supplier_phone.replace(/\D/g, "").length >= 10
-                  ? "WhatsApp Ready ✓"
-                  : "Add phone for WhatsApp"}
+              <span className={`chip small ${hasValidPhone ? "have" : "ghost"}`}>
+                {hasValidPhone ? "WhatsApp Ready ✓" : "Add phone for WhatsApp"}
               </span>
             </div>
             <h2>{form.name.trim() || "Your Shop Name"}</h2>

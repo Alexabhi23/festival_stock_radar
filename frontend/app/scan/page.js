@@ -12,10 +12,9 @@ import ScanFrame from "@/components/ScanFrame";
 import SkeletonBlock from "@/components/SkeletonBlock";
 import { api } from "@/lib/api";
 import { clampInt } from "@/lib/format";
-import { buildOrderRow, recomputePlanSummary } from "@/lib/plan";
+import { buildOrderRow, recomputePlanSummary, toScanPayload } from "@/lib/plan";
 import { resizeForUpload, resizeSummary } from "@/lib/resize";
 import {
-  authToken,
   planStore,
   scanHistoryStore,
   scanStore,
@@ -123,7 +122,7 @@ export default function ScanPage() {
     setBusy("scan");
 
     try {
-      const result = await api.scan(photo.file, authToken());
+      const result = await api.scan(photo.file);
       setScan(result);
       setLines(result.items || []);
       scanStore.set(result);
@@ -243,21 +242,11 @@ export default function ScanPage() {
     setBusy("plan");
 
     try {
-      const plan = await api.recommend(
-        {
-          shop,
-          scan: matchedLines.map((line) => ({
-            item: line.item,
-            qty: line.qty,
-            catalog_id: line.catalog_id,
-            catalog_name: line.catalog_name,
-            category: line.category,
-            confidence: line.confidence,
-          })),
-          festival: null,
-        },
-        authToken()
-      );
+      const plan = await api.recommend({
+        shop,
+        scan: toScanPayload(matchedLines),
+        festival: null,
+      });
       planStore.set(plan);
       router.push("/recommend");
     } catch (caught) {

@@ -10,6 +10,8 @@
  * possible, so the text carries the order instead.
  */
 
+import { normalizeIndianPhone } from "./format";
+
 export function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -23,10 +25,10 @@ export function downloadBlob(blob, filename) {
 }
 
 export function whatsappUrl(phone, text) {
-  const digits = String(phone || "").replace(/\D/g, "");
-  const target = digits.length >= 10 ? digits.slice(-10) : "";
+  const normalized = normalizeIndianPhone(phone);
+  const target = normalized ? normalized.replace(/\D/g, "") : "";
   const encoded = encodeURIComponent(text || "");
-  return target ? `https://wa.me/91${target}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
+  return target ? `https://wa.me/${target}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
 }
 
 function canShareFiles(file) {

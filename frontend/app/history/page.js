@@ -20,9 +20,9 @@ import {
   orderToPlan,
 } from "@/lib/history";
 import { buildOrderPdf } from "@/lib/pdf";
+import { orderToPdfItems } from "@/lib/plan";
 import { downloadBlob } from "@/lib/share";
 import {
-  authToken,
   orderHistoryStore,
   planStore,
   scanHistoryStore,
@@ -62,11 +62,10 @@ export default function HistoryPage() {
     }
 
     let alive = true;
-    const token = authToken();
 
     setLoadingOrders(true);
     api
-      .listOrders(20, token)
+      .listOrders(20)
       .then((cloud) => {
         if (alive) setOrders(mergeOrders(cloud, orderHistoryStore.list()));
       })
@@ -79,9 +78,12 @@ export default function HistoryPage() {
 
     setLoadingScans(true);
     api
-      .listScans(20, token)
+      .listScans(20)
       .then((cloud) => {
-        if (alive) setScans(mergeScans(cloud, scanHistoryStore.list()));
+        if (!alive) return;
+        const mergedScans = mergeScans(cloud, scanHistoryStore.list());
+        scanHistoryStore.sync(mergedScans);
+        setScans(mergedScans);
       })
       .catch(() => {
         if (alive) setScans(mergeScans([], scanHistoryStore.list()));
@@ -110,7 +112,7 @@ export default function HistoryPage() {
     if (mode === "supabase" && !isLocalOnly) {
       setBusyId(`status-${orderId}`);
       try {
-        await api.updateOrderStatus(orderId, nextStatus, authToken());
+        await api.updateOrderStatus(orderId, nextStatus);
         setNotice(`Order marked as ${nextStatus}.`);
       } catch (caught) {
         setError(
@@ -141,11 +143,7 @@ export default function HistoryPage() {
       const shop = order.shop || shopStore.get() || { name: "Shop" };
       const { blob, filename } = await buildOrderPdf({
         shop,
-        items: (order.items || []).map((line) => ({
-          item: line.item,
-          qty: line.qty,
-          buy: line.buy,
-        })),
+        items: orderToPdfItems(order.items),
         festival: order.festival,
         orderId: order.order_id,
       });

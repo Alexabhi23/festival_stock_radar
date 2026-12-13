@@ -154,9 +154,34 @@ export function addItemToPlanStore(rawItem, incrementBy = 1) {
 
   planStore.set(nextPlan);
   if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent("fsr:plan-updated"));
+    window.dispatchEvent(new CustomEvent("fsr:plan-updated", { detail: { action: "add-item" } }));
   }
   return { plan: nextPlan, qty: updatedQty };
+}
+
+/** Normalize matched shelf scan lines for /recommend and /chat payloads. */
+export function toScanPayload(lines) {
+  if (!Array.isArray(lines)) return [];
+  return lines
+    .filter((line) => line && line.matched !== false && line.item)
+    .map((line) => ({
+      item: String(line.item),
+      qty: clampInt(line.qty, 0, 9999),
+      catalog_id: line.catalog_id || null,
+      catalog_name: line.catalog_name || null,
+      category: line.category || null,
+      confidence: Math.max(0, Math.min(1, Number(line.confidence) || 0)),
+    }));
+}
+
+/** Strip sell prices and margins before passing rows to supplier PDF/text builders. */
+export function orderToPdfItems(rows) {
+  if (!Array.isArray(rows)) return [];
+  return rows.map((line) => ({
+    item: line.item,
+    qty: clampInt(line.qty, 0, 99999),
+    buy: Math.max(0, toNumber(line.buy, 0)),
+  }));
 }
 
 /**

@@ -50,9 +50,9 @@ const SOURCE_LABEL = {
 };
 
 const SOURCE_TITLE = {
-  adaption: "The trained Adaption model chose these quantities.",
-  gemini: "Adaption was unavailable, so Gemini chose these quantities.",
-  rules: "Both models were unavailable, so the built-in festival formula ran.",
+  adaption: "Offline LoRA model label (historical saved orders).",
+  gemini: "Gemini chose these quantities for your shop.",
+  rules: "Gemini was unavailable, so the built-in festival formula ran.",
   demo_cache: "A saved shelf photo, used because the live scan could not run.",
   catalog: "Read straight from your price catalog.",
 };
@@ -64,5 +64,22 @@ export function SourceBadge({ source, label = "plan by" }) {
     <span className="chip src" title={SOURCE_TITLE[source] || ""}>
       {label}: {SOURCE_LABEL[source] || source}
     </span>
+  );
+}
+
+export function SpinnerIcon({ style }) {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      className="spin"
+      aria-hidden="true"
+      style={style}
+    >
+      <rect x="3" y="3" width="18" height="18" stroke="#1B1B1B" strokeWidth="3" />
+      <rect x="3" y="3" width="8" height="8" fill="#1B1B1B" />
+    </svg>
   );
 }

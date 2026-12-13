@@ -157,6 +157,9 @@ export function orderToPlan(order) {
   );
 
   return {
+    order_id: order?.order_id || null,
+    status: order?.status || "draft",
+    persisted: Boolean(order?.persisted),
     source: order?.source || "rules",
     festival: order?.festival ? { name: order.festival } : null,
     order: rows,

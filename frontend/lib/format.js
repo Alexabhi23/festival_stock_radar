@@ -42,3 +42,17 @@ export function clampInt(value, min = 0, max = 9999) {
   const number = Math.round(toNumber(value, min));
   return Math.min(max, Math.max(min, number));
 }
+
+/** Auto-normalize 10-digit Indian mobile numbers (or +intl) to E.164. */
+export function normalizeIndianPhone(raw) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return null;
+  const cleaned = trimmed.replace(/[\s\-()]/g, "");
+  if (/^\+\d{10,15}$/.test(cleaned)) return cleaned;
+
+  const digits = cleaned.replace(/\D/g, "");
+  if (digits.length === 10) return `+91${digits}`;
+  if (digits.length === 11 && digits.startsWith("0")) return `+91${digits.slice(1)}`;
+  if (digits.length === 12 && digits.startsWith("91")) return `+${digits}`;
+  return null;
+}

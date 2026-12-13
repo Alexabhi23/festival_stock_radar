@@ -1,0 +1,102 @@
+name,category,aliases,mrp,est_buy
+Atta 5kg,Staples,"atta|aata|gehun atta|wheat flour|chakki atta 5kg|aashirvaad atta",250,232
+Chakki Atta 10kg,Staples,"chakki atta 10kg|10 kg atta|wheat flour 10kg|atta bag",480,445
+Maida 1kg,Staples,"maida|refined flour|all purpose flour",65,58
+Sooji 500g,Staples,"sooji|suji|rava|semolina",45,40
+Besan 500g,Staples,"besan|gram flour|chana besan",70,63
+Poha 500g,Staples,"poha|aval|flattened rice|chivda",40,36
+Basmati Rice 1kg,Staples,"basmati rice|basmati chawal|rice 1kg|chawal",180,162
+Sona Masoori Rice 5kg,Staples,"sona masoori|rice 5kg|chawal 5kg|raw rice",420,386
+Sugar 1kg,Staples,"sugar|cheeni|chini|shakkar",52,50
+Salt 1kg,Staples,"salt|namak|tata salt|iodised salt",28,27
+Rock Salt 1kg,Staples,"rock salt|sendha namak|saindha namak",45,39
+Toor Dal 1kg,Pulses,"toor dal|arhar dal|tuvar dal|dal|pigeon pea",175,158
+Moong Dal 500g,Pulses,"moong dal|mung dal|green gram|dhuli moong",95,86
+Chana Dal 1kg,Pulses,"chana dal|bengal gram|split chana",110,99
+Masoor Dal 500g,Pulses,"masoor dal|red lentil|masur dal",75,68
+Urad Dal 500g,Pulses,"urad dal|black gram|urad dhuli",90,82
+Rajma 500g,Pulses,"rajma|kidney beans|red kidney beans",95,85
+Kabuli Chana 1kg,Pulses,"kabuli chana|chickpeas|chole|white chana",140,126
+Kala Chana 500g,Pulses,"kala chana|black chana|desi chana",60,54
+Sunflower Oil 1L,Oil & Ghee,"sunflower oil|refined oil|tel|cooking oil 1l",165,152
+Mustard Oil 1L,Oil & Ghee,"mustard oil|sarson tel|kachi ghani mustard",180,165
+Groundnut Oil 1L,Oil & Ghee,"groundnut oil|moongfali tel|peanut oil",220,202
+Refined Oil 5L,Oil & Ghee,"refined oil 5l|oil tin|5 litre oil",790,735
+Ghee 500ml,Oil & Ghee,"ghee|desi ghee|clarified butter|pure ghee",380,348
+Coconut Oil 500ml,Oil & Ghee,"coconut oil|nariyal tel|edible coconut oil",210,190
+Milk 500ml,Dairy,"milk|doodh|amul taaza|toned milk|full cream milk",30,29
+Curd 400g,Dairy,"curd|dahi|yogurt|yoghurt",45,40
+Paneer 200g,Dairy,"paneer|cottage cheese|panner",110,96
+Butter 100g,Dairy,"butter|makhan|amul butter",62,58
+Cheese Slices 200g,Dairy,"cheese|cheese slice|amul cheese|processed cheese",145,132
+Khoya 250g,Dairy,"khoya|mawa|khoa|milk solids",130,115
+Turmeric Powder 100g,Spices,"turmeric|haldi|haldi powder|turmeric powder",32,28
+Red Chilli Powder 100g,Spices,"chilli powder|lal mirch|mirchi powder|red chilli",45,39
+Coriander Powder 100g,Spices,"coriander powder|dhania powder|dhaniya",38,33
+Garam Masala 100g,Spices,"garam masala|mdh garam masala|whole spice mix",75,66
+Cumin Seeds 100g,Spices,"cumin|jeera|jeera seeds",55,47
+Mustard Seeds 100g,Spices,"mustard seeds|rai|sarson seeds",25,21
+Cardamom 50g,Spices,"cardamom|elaichi|choti elaichi|green cardamom",190,165
+Cloves 50g,Spices,"cloves|laung|lavang",95,82
+Bay Leaf 25g,Spices,"bay leaf|tej patta|tej patta",25,21
+Asafoetida 50g,Spices,"asafoetida|hing|heeng",85,74
+Namkeen Mixture 200g,Snacks,"namkeen|mixture|bhujia|sev|farsan",55,47
+Aloo Bhujia 200g,Snacks,"aloo bhujia|bikaneri bhujia|haldiram bhujia|bhujia",60,51
+Potato Chips 52g,Snacks,"chips|potato chips|lays|wafers",20,17
+Salted Peanuts 200g,Snacks,"peanuts|moongfali|salted peanuts|groundnut",45,38
+Bhakarwadi 200g,Snacks,"bhakarwadi|chakli|murukku",70,60
+Frozen Samosa 6pc,Snacks,"samosa|frozen samosa|punjabi samosa",90,76
+Glucose Biscuits 200g,Biscuits,"glucose biscuit|parle g|biscuit|glucose biscuits",30,26
+Marie Biscuits 250g,Biscuits,"marie biscuit|british marie|marie",45,39
+Cream Biscuits 120g,Biscuits,"cream biscuit|oreo|bourbon|cream biscuits",40,34
+Butter Cookies 200g,Biscuits,"cookies|good day|butter cookies|biscuits",55,47
+Tea Powder 250g,Beverages,"tea|chai patti|red label|tea powder|chai",145,130
+Instant Coffee 50g,Beverages,"coffee|bru coffee|instant coffee|nEscafe",105,92
+Green Tea 25 Bags,Beverages,"green tea|tea bags|herbal tea",160,140
+Soft Drink 750ml,Beverages,"cold drink|soft drink|coke|pepsi|thums up|cola",45,38
+Packaged Water 1L,Beverages,"water bottle|bisleri|mineral water|water 1l",20,17
+Mango Juice 1L,Beverages,"juice|mango juice|frooti|slice|mango drink",110,96
+Malt Health Drink 500g,Beverages,"horlicks|bournvita|health drink|malt drink",290,262
+Kaju Katli 250g,Sweets,"kaju katli|kaju barfi|kaju sweet|cashew sweet",350,300
+Motichoor Laddu 250g,Sweets,"laddu|ladoo|motichoor laddu|motichoor",180,152
+Soan Papdi 250g,Sweets,"soan papdi|patisa|son papdi",120,100
+Rasgulla Tin 1kg,Sweets,"rasgulla|rasgulla tin|gulab jamun tin|rasgulla 1kg",220,190
+Milk Barfi 250g,Sweets,"barfi|burfi|milk barfi|barfee",200,170
+Jalebi Mix 200g,Sweets,"jalebi mix|jalebi|instant jalebi",70,60
+Almonds 250g,Dry Fruits,"almonds|badam|badam giri|almond",320,285
+Cashew 250g,Dry Fruits,"cashew|kaju|kaju giri|cashew nuts",380,340
+Raisins 250g,Dry Fruits,"raisins|kishmish|kismis",120,104
+Pistachio 250g,Dry Fruits,"pistachio|pista|pista magaz|pistachios",450,405
+Walnut 250g,Dry Fruits,"walnut|akhrot|walnuts",400,358
+Dates 500g,Dry Fruits,"dates|khajur|khajoor|khajura",160,140
+Dry Coconut 1pc,Dry Fruits,"dry coconut|kopra|nariyal dry|gola nariyal",45,38
+Agarbatti Pack,Pooja,"agarbatti|incense sticks|dhoop|agarbati",40,33
+Clay Diya 12pc,Pooja,"diya|diyas|clay lamp|deepak|diya 12",60,48
+Camphor 50g,Pooja,"camphor|kapoor|karpooram",55,46
+Kumkum 50g,Pooja,"kumkum|sindoor|roli|kumkum powder",25,20
+Pooja Haldi 100g,Pooja,"pooja haldi|turmeric stick|haldi stick",20,16
+Cotton Wicks 100pc,Pooja,"cotton wick|batti|phool batti|wicks",30,24
+Pooja Thali Set,Pooja,"pooja thali|aarti thali|thali set",180,150
+Ganga Jal 200ml,Pooja,"ganga jal|ganges water|gangajal",35,28
+Pooja Coconut 1pc,Pooja,"coconut|nariyal|pooja nariyal",40,34
+Brass Kalash,Pooja,"kalash|kalash lota|brass kalash",450,400
+Bath Soap 100g,Personal Care,"soap|bath soap|lux|lifebuoy|sabun",42,37
+Shampoo Sachet,Personal Care,"shampoo|shampoo sachet|clinic plus|sachet",2,1.7
+Toothpaste 100g,Personal Care,"toothpaste|colgate|pepsodent|tooth paste",95,85
+Hair Oil 200ml,Personal Care,"hair oil|parachute|coconut hair oil|tel",120,106
+Detergent Powder 1kg,Personal Care,"detergent|surf excel|washing powder|detergent powder",130,116
+Dishwash Bar,Personal Care,"dishwash|vim bar|utensil bar|dish wash",20,17
+Sanitary Pads 8pc,Personal Care,"sanitary pad|whisper|pads|sanitary napkin",95,84
+Match Box 10pc,Household,"match box|matchbox|machis|matches",20,17
+Candle Pack 10,Household,"candle|mombatti|candles",40,33
+Aluminium Foil 10m,Household,"foil|aluminium foil|silver foil|food wrap",90,78
+Garbage Bags 30pc,Household,"garbage bag|trash bag|dustbin bag|poly bag",85,73
+Phenyl 1L,Household,"phenyl|floor cleaner|lizol|floor phenyl",110,96
+Instant Noodles 70g,Instant Food,"noodles|maggi|instant noodles|masala noodles",15,13
+Pasta 500g,Instant Food,"pasta|penne|macaroni|fusilli",85,74
+Idli Batter 1kg,Instant Food,"idli batter|dosa batter|batter",90,78
+Cornflakes 250g,Instant Food,"cornflakes|kelloggs|cereal|breakfast cereal",165,148
+Gift Box Empty,Festive Gifting,"gift box|hamper box|packing box|empty gift box",80,62
+Chocolate Gift Pack,Festive Gifting,"chocolate|dairy milk|gift chocolate|chocolates",180,158
+Roli Chawal Pack,Festive Gifting,"roli chawal|pooja pack|roli rice pack",30,24
+Dry Fruit Gift Box 500g,Festive Gifting,"dry fruit box|gift hamper|dry fruit gift|festive box",750,660

@@ -1,0 +1,29 @@
+name,date,region,categories,demand_multiplier
+Diwali 2026,2026-11-08,All India,"Sweets|Dry Fruits|Pooja|Snacks|Festive Gifting|Beverages|Household",2.20
+Bhai Dooj 2026,2026-11-10,North India,"Sweets|Dry Fruits|Festive Gifting",1.50
+Chhath Puja 2026,2026-11-15,Bihar & UP,"Pooja|Dry Fruits|Sweets|Staples",1.70
+Guru Nanak Jayanti 2026,2026-11-24,North India,"Pooja|Sweets|Dairy|Beverages",1.35
+Christmas,2026-12-25,All India,"Sweets|Dry Fruits|Beverages|Festive Gifting|Dairy",1.60
+New Year,2027-01-01,All India,"Beverages|Snacks|Sweets|Festive Gifting",1.45
+Lohri,2027-01-13,North India,"Snacks|Dry Fruits|Sweets|Beverages",1.30
+Makar Sankranti,2027-01-14,All India,"Sweets|Pulses|Dry Fruits|Pooja|Dairy",1.50
+Pongal,2027-01-15,South India,"Staples|Sweets|Dairy|Pulses|Pooja",1.55
+Republic Day,2027-01-26,All India,"Snacks|Beverages",1.15
+Maha Shivratri,2027-02-15,All India,"Pooja|Dairy|Dry Fruits|Snacks",1.40
+Eid ul-Fitr,2027-03-20,All India,"Dry Fruits|Sweets|Dairy|Beverages|Festive Gifting",1.75
+Gudi Padwa,2027-03-19,West India,"Pooja|Sweets|Pulses|Dry Fruits",1.55
+Ugadi,2027-03-19,South India,"Pooja|Sweets|Pulses|Dry Fruits|Staples",1.55
+Holi,2027-03-22,North India,"Sweets|Snacks|Dairy|Beverages|Personal Care",1.70
+Baisakhi,2027-04-14,North India,"Staples|Sweets|Beverages|Dairy",1.35
+Raksha Bandhan,2027-08-17,All India,"Sweets|Dry Fruits|Festive Gifting|Pooja|Dairy",1.65
+Janmashtami,2027-08-25,All India,"Dairy|Sweets|Pooja|Snacks",1.50
+Onam,2027-08-26,Kerala,"Staples|Sweets|Beverages|Pulses",1.60
+Ganesh Chaturthi,2027-09-04,Maharashtra & South India,"Sweets|Pooja|Dry Fruits|Dairy",1.70
+Navratri,2027-10-02,West India,"Pulses|Staples|Snacks|Sweets|Dairy",1.80
+Durga Puja,2027-10-08,East India,"Sweets|Snacks|Beverages|Festive Gifting",1.75
+Dussehra,2027-10-11,All India,"Sweets|Snacks|Beverages|Pooja",1.60
+Karwa Chauth,2027-10-22,North India,"Pooja|Sweets|Dry Fruits|Personal Care|Festive Gifting",1.55
+Diwali 2027,2027-10-29,All India,"Sweets|Dry Fruits|Pooja|Snacks|Festive Gifting|Beverages|Household",2.20
+Bhai Dooj 2027,2027-10-31,North India,"Sweets|Dry Fruits|Festive Gifting",1.50
+Chhath Puja 2027,2027-11-05,Bihar & UP,"Pooja|Dry Fruits|Sweets|Staples",1.70
+Christmas 2027,2027-12-25,All India,"Sweets|Dry Fruits|Beverages|Festive Gifting|Dairy",1.60

@@ -20,9 +20,9 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+import catalog
 from config import settings
 from models import HealthResponse
-
 VERSION = "1.0.0"
 
 logging.basicConfig(
@@ -85,6 +85,12 @@ def root() -> dict:
 @app.get("/health", response_model=HealthResponse, tags=["system"])
 def health() -> HealthResponse:
     """Cold-start ping. Cheap on purpose: no database call, no model call."""
+    # Counts come from the CSV files already loaded in memory, not from Postgres,
+    # so this endpoint stays fast enough to absorb a Render cold start.
+    try:
+        counts = catalog.stats()
+    except Exception:  # noqa: BLE001 - health must never fail
+        counts = {}
     return HealthResponse(
         status="ok",
         time=datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -95,7 +101,7 @@ def health() -> HealthResponse:
             "adaption": settings.has_adaption,
             "supabase": settings.has_supabase,
         },
-        catalog_items=0,
-        festivals=0,
+        catalog_items=counts.get("catalog_items", 0),
+        festivals=counts.get("festivals", 0),
         message="Server is awake." if not settings.demo_mode else "Running in demo mode (no Supabase).",
     )

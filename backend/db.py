@@ -39,12 +39,24 @@ def _require() -> None:
 
 
 def _headers(token: Optional[str] = None, service: bool = False) -> dict[str, str]:
-    key = settings.supabase_service_key if service else (settings.supabase_anon_key or settings.supabase_service_key)
-    headers = {"apikey": key, "Content-Type": "application/json"}
-    bearer = key if service else (token or key)
-    if bearer:
-        headers["Authorization"] = f"Bearer {bearer}"
-    return headers
+    if service:
+        key = settings.supabase_service_key
+        if not key:
+            raise SupabaseNotConfigured("SUPABASE_SERVICE_ROLE_KEY is not set")
+        return {
+            "apikey": key,
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json",
+        }
+
+    key = settings.supabase_anon_key
+    if not key or not token:
+        raise SupabaseNotConfigured("SUPABASE_ANON_KEY and user token are required")
+    return {
+        "apikey": key,
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+    }
 
 
 def _rest(path: str) -> str:
@@ -65,15 +77,13 @@ async def resolve_user(token: Optional[str]) -> Optional[dict[str, Any]]:
         return None
 
     try:
+        headers = _headers(token)
         async with httpx.AsyncClient(timeout=TIMEOUT) as client:
             response = await client.get(
                 f"{settings.supabase_url}/auth/v1/user",
-                headers={
-                    "apikey": settings.supabase_anon_key or settings.supabase_service_key,
-                    "Authorization": f"Bearer {token}",
-                },
+                headers=headers,
             )
-    except httpx.HTTPError as exc:
+    except (SupabaseNotConfigured, httpx.HTTPError) as exc:
         log.warning("auth lookup failed: %s", exc)
         return None
 
@@ -81,8 +91,12 @@ async def resolve_user(token: Optional[str]) -> Optional[dict[str, Any]]:
         log.info("auth lookup rejected (%s)", response.status_code)
         return None
 
-    payload = response.json()
-    if not payload.get("id"):
+    try:
+        payload = response.json()
+    except ValueError:
+        log.warning("auth lookup returned non-JSON")
+        return None
+    if not isinstance(payload, dict) or not payload.get("id"):
         return None
     return payload
 
@@ -105,10 +119,10 @@ async def fetch_shop(user_id: str, token: str) -> Optional[dict[str, Any]]:
 
 
 async def upsert_shop(user_id: str, token: str, shop: dict[str, Any]) -> Optional[dict[str, Any]]:
-    """One shop per account: insert, or update the existing row."""
+    """One shop per account: atomic insert-or-update keyed on user_id."""
     _require()
-    existing = await fetch_shop(user_id, token)
     body = {
+        "user_id": user_id,
         "name": shop.get("name", ""),
         "type": shop.get("type", "kirana"),
         "city": shop.get("city", ""),
@@ -116,16 +130,14 @@ async def upsert_shop(user_id: str, token: str, shop: dict[str, Any]) -> Optiona
         "supplier_phone": shop.get("supplier_phone", ""),
     }
 
-    headers = {**_headers(token), "Prefer": "return=representation"}
+    headers = {
+        **_headers(token),
+        "Prefer": "resolution=merge-duplicates,return=representation",
+    }
     async with httpx.AsyncClient(timeout=TIMEOUT) as client:
-        if existing:
-            response = await client.patch(
-                _rest(f"/shops?id=eq.{existing['id']}"), headers=headers, json=body
-            )
-        else:
-            response = await client.post(
-                _rest("/shops"), headers=headers, json={**body, "user_id": user_id}
-            )
+        response = await client.post(
+            _rest("/shops?on_conflict=user_id"), headers=headers, json=body
+        )
 
     if response.status_code not in (200, 201):
         log.warning("upsert_shop %s: %s", response.status_code, response.text[:300])
@@ -138,6 +150,40 @@ async def upsert_shop(user_id: str, token: str, shop: dict[str, Any]) -> Optiona
 # ---------------------------------------------------------------------------
 # scans
 # ---------------------------------------------------------------------------
+async def _list_rows(
+    table: str, user_id: str, token: str, limit: int = 20
+) -> list[dict[str, Any]]:
+    """Fetch user-owned rows ordered newest-first from Supabase REST."""
+    _require()
+    try:
+        async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+            response = await client.get(
+                _rest(
+                    f"/{table}?user_id=eq.{user_id}&select=*&order=created_at.desc&limit={limit}"
+                ),
+                headers=_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        log.warning("list_%s failed: %s", table, exc)
+        raise RuntimeError(f"Failed to list {table}") from exc
+
+    if response.status_code != 200:
+        log.warning("list_%s %s: %s", table, response.status_code, response.text[:300])
+        raise RuntimeError(f"Failed to list {table}: HTTP {response.status_code}")
+
+    try:
+        rows = response.json()
+    except ValueError as exc:
+        log.warning("list_%s returned non-JSON", table)
+        raise RuntimeError(f"Failed to list {table}: invalid JSON") from exc
+
+    if not isinstance(rows, list):
+        log.warning("list_%s returned non-list payload", table)
+        raise RuntimeError(f"Failed to list {table}: invalid payload")
+
+    return [row for row in rows if isinstance(row, dict)]
+
+
 async def save_scan(
     shop_id: str, user_id: str, token: str, image_url: Optional[str], detected: list[dict], source: str
 ) -> Optional[str]:
@@ -160,6 +206,11 @@ async def save_scan(
         return None
     rows = response.json()
     return rows[0]["id"] if rows else None
+
+
+async def list_scans(user_id: str, token: str, limit: int = 20) -> list[dict[str, Any]]:
+    """Return the user's recent scans, newest first."""
+    return await _list_rows("scans", user_id, token, limit=limit)
 
 
 # ---------------------------------------------------------------------------
@@ -203,9 +254,61 @@ async def save_order(
     return rows[0] if rows else None
 
 
+async def list_orders(user_id: str, token: str, limit: int = 20) -> list[dict[str, Any]]:
+    """Return the user's recent orders, newest first."""
+    return await _list_rows("orders", user_id, token, limit=limit)
+
+
+async def update_order_status(
+    order_id: str, user_id: str, token: str, status: str
+) -> Optional[dict[str, Any]]:
+    """Update an order's status for the owning user and return the updated row."""
+    _require()
+    headers = {**_headers(token), "Prefer": "return=representation"}
+    try:
+        async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+            response = await client.patch(
+                _rest(f"/orders?id=eq.{order_id}&user_id=eq.{user_id}"),
+                headers=headers,
+                json={"status": status},
+            )
+    except httpx.HTTPError as exc:
+        log.warning("update_order_status failed: %s", exc)
+        raise RuntimeError("Failed to update order status") from exc
+
+    if response.status_code == 404:
+        return None
+    if response.status_code not in (200, 201):
+        log.warning("update_order_status %s: %s", response.status_code, response.text[:300])
+        raise RuntimeError(f"Failed to update order status: HTTP {response.status_code}")
+
+    try:
+        rows = response.json()
+    except ValueError as exc:
+        log.warning("update_order_status returned non-JSON")
+        raise RuntimeError("Failed to update order status: invalid JSON") from exc
+
+    if not isinstance(rows, list):
+        log.warning("update_order_status returned non-list payload")
+        raise RuntimeError("Failed to update order status: invalid payload")
+
+    if not rows:
+        return None
+    row = rows[0]
+    return row if isinstance(row, dict) else None
+
+
 # ---------------------------------------------------------------------------
 # Storage
 # ---------------------------------------------------------------------------
+_CONTENT_TYPE_EXT = {
+    "image/png": "png",
+    "image/webp": "webp",
+    "image/jpeg": "jpg",
+    "image/jpg": "jpg",
+}
+
+
 async def upload_shelf_image(
     content: bytes, user_id: str, content_type: str = "image/jpeg"
 ) -> Optional[str]:
@@ -216,8 +319,10 @@ async def upload_shelf_image(
     if not settings.has_supabase or not settings.supabase_service_key:
         return None
 
+    normalized_ct = (content_type or "image/jpeg").split(";")[0].strip().lower()
+    ext = _CONTENT_TYPE_EXT.get(normalized_ct, "jpg")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
-    path = f"{user_id}/{stamp}-{uuid.uuid4().hex[:8]}.jpg"
+    path = f"{user_id}/{stamp}-{uuid.uuid4().hex[:8]}.{ext}"
 
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=8.0)) as client:
@@ -249,17 +354,21 @@ async def upload_shelf_image(
         return None
 
     if signed.status_code != 200:
-        # The object is stored; only the signed URL failed. Store the path.
-        log.info("signed url failed (%s), returning bare path", signed.status_code)
-        return path
+        log.warning("signed url failed (%s)", signed.status_code)
+        return None
 
-    payload = signed.json()
+    try:
+        payload = signed.json()
+    except ValueError:
+        log.warning("signed url returned non-JSON")
+        return None
+
     signed_path = payload.get("signedURL") or payload.get("signedUrl") or ""
     if signed_path.startswith("http"):
         return signed_path
     if signed_path:
         return f"{settings.supabase_url}/storage/v1{signed_path}"
-    return path
+    return None
 
 
 # ---------------------------------------------------------------------------

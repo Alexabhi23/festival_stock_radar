@@ -44,7 +44,8 @@ Open `/login`. Point at the health chip.
 
 Tap **"Try the demo shop"**.
 
-> "No signup for a demo. In production this is email and password on Supabase."
+> "No signup for a demo. In production this supports Phone OTP or email and
+> password on Supabase, with a Sign out button in the header."
 
 ### 0:35 — Shop profile (20s)
 
@@ -89,8 +90,7 @@ Point at the festival card.
 
 Point at the numbers.
 
-> "₹8,555 to buy. Sells for ₹9,836. Profit ₹1,281. Twenty-five items to order,
-> four to skip."
+> "₹8,555 to buy. Sells for ₹9,836.85 (about ₹9,837). Profit ₹1,281.85 (about ₹1,282). Twenty-five items to order, four to skip."
 
 Expand **items you do not need**.
 

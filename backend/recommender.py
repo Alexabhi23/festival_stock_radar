@@ -1,16 +1,15 @@
 """
-The recommend chain: Adaption (8s) -> Gemini -> rules. Response carries `source`.
+The recommend chain: Gemini -> rules. Response carries `source`.
 
 The one rule that shapes this whole file:
 
     A model decides WHICH items and HOW MANY.
     Code decides what they COST.
 
-Adaption and Gemini are both asked for a *plan* — a list of catalog ids and
-quantities, nothing else. Every price, margin, status and total is then filled
-in from data/catalog.csv by `_hydrate`. So even a model that hallucinates a
-₹9 packet of cashews cannot put a wrong number in front of a shopkeeper
-(constraint 4).
+Gemini is asked for a *plan* — a list of catalog ids and quantities, nothing
+else. Every price, margin, status and total is then filled in from
+data/catalog.csv by `_hydrate`. So even a model that hallucinates a ₹9 packet
+of cashews cannot put a wrong number in front of a shopkeeper (constraint 4).
 
 Plans are validated against the candidate set: an id we did not offer is
 dropped, not trusted.
@@ -22,8 +21,6 @@ import logging
 from dataclasses import dataclass
 from datetime import date as Date
 from typing import Any, Optional
-
-import httpx
 
 import catalog
 import gemini
@@ -45,6 +42,11 @@ MAX_EXTRA_PER_CATEGORY = 3
 MAX_CANDIDATES = 40
 MAX_QTY = 500
 
+RECOMMEND_SYSTEM_INSTRUCTION = (
+    "Given shop type, city, date, upcoming festivals and current stock, "
+    "output a JSON stock order with item, qty, buy, sell, reason, plus a skip list."
+)
+
 PLAN_SCHEMA: dict[str, Any] = {
     "type": "OBJECT",
     "properties": {
@@ -54,10 +56,13 @@ PLAN_SCHEMA: dict[str, Any] = {
                 "type": "OBJECT",
                 "properties": {
                     "catalog_id": {"type": "STRING"},
+                    "item": {"type": "STRING"},
                     "qty": {"type": "INTEGER"},
+                    "buy": {"type": "NUMBER"},
+                    "sell": {"type": "NUMBER"},
                     "reason": {"type": "STRING"},
                 },
-                "required": ["catalog_id", "qty", "reason"],
+                "required": ["catalog_id", "item", "qty", "buy", "sell", "reason"],
             },
         },
         "skip": {
@@ -66,9 +71,10 @@ PLAN_SCHEMA: dict[str, Any] = {
                 "type": "OBJECT",
                 "properties": {
                     "catalog_id": {"type": "STRING"},
+                    "item": {"type": "STRING"},
                     "reason": {"type": "STRING"},
                 },
-                "required": ["catalog_id", "reason"],
+                "required": ["catalog_id", "item", "reason"],
             },
         },
     },
@@ -125,15 +131,18 @@ def build_candidates(
 
     extras: list[Candidate] = []
     if festival:
+        catalog_items = catalog.load_catalog()
+        extra_ids: set[str] = set()
         for category in festival.categories:
             pool = [
                 item
-                for item in catalog.load_catalog()
-                if item.category == category and item.id not in seen
+                for item in catalog_items
+                if item.category == category and item.id not in seen and item.id not in extra_ids
             ]
             # Best sellers first: a higher baseline means it turns over faster.
             pool.sort(key=lambda i: (-i.baseline, -i.margin_pct, i.name))
             for item in pool[:MAX_EXTRA_PER_CATEGORY]:
+                extra_ids.add(item.id)
                 extras.append(
                     Candidate(
                         item=item,
@@ -142,7 +151,15 @@ def build_candidates(
                     )
                 )
 
-    return (list(seen.values()) + extras)[:MAX_CANDIDATES]
+    scanned = list(seen.values())
+    if len(scanned) + len(extras) <= MAX_CANDIDATES:
+        return scanned + extras
+
+    # Reserve space for Missing festival items so a large shelf scan does not drop them.
+    extras_cap = min(len(extras), MAX_CANDIDATES // 2)
+    kept_extras = extras[: max(extras_cap, MAX_CANDIDATES - len(scanned))]
+    kept_scanned = scanned[: MAX_CANDIDATES - len(kept_extras)]
+    return kept_scanned + kept_extras
 
 
 # ---------------------------------------------------------------------------
@@ -169,6 +186,8 @@ def _order_reason(candidate: Candidate, festival, today: Date) -> str:
 def _skip_reason(candidate: Candidate, festival, today: Date) -> str:
     if candidate.status == "Overstock":
         return f"You have {candidate.have}. More than enough — do not buy more."
+    if candidate.have < candidate.target:
+        return "Skipped for this cycle."
     return f"You have {candidate.have}. That is enough."
 
 
@@ -242,7 +261,7 @@ def _as_qty(value: Any) -> int:
             break
     try:
         return max(0, min(MAX_QTY, int(round(float(value)))))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
 
 
@@ -299,82 +318,7 @@ def _normalise_plan(
 
 
 # ---------------------------------------------------------------------------
-# Link 1: Adaption, 8 second timeout
-# ---------------------------------------------------------------------------
-def _candidate_payload(candidates: list[Candidate]) -> list[dict[str, Any]]:
-    return [
-        {
-            "catalog_id": candidate.item.id,
-            "item": candidate.item.name,
-            "category": candidate.item.category,
-            "on_shelf": candidate.have,
-            "target": candidate.target,
-            "status": candidate.status,
-            "buy": candidate.item.buy,
-            "sell": candidate.item.sell,
-        }
-        for candidate in candidates
-    ]
-
-
-async def _try_adaption(
-    request: RecommendRequest,
-    candidates: list[Candidate],
-    festival: Optional[catalog.Festival],
-) -> Optional[dict[str, list[dict[str, Any]]]]:
-    if not settings.has_adaption:
-        return None
-
-    payload = {
-        "task": "festival_stock_order",
-        "shop": request.shop.model_dump(),
-        "festival": (
-            {
-                "name": festival.name,
-                "date": festival.date.isoformat(),
-                "categories": list(festival.categories),
-                "demand_multiplier": festival.demand_multiplier,
-            }
-            if festival
-            else None
-        ),
-        "candidates": _candidate_payload(candidates),
-    }
-
-    try:
-        async with httpx.AsyncClient(
-            timeout=httpx.Timeout(settings.adaption_timeout_seconds, connect=5.0)
-        ) as client:
-            response = await client.post(
-                settings.adaption_endpoint,
-                headers={
-                    "Authorization": f"Bearer {settings.adaption_api_key}",
-                    "Content-Type": "application/json",
-                },
-                json=payload,
-            )
-    except httpx.TimeoutException:
-        log.warning("adaption timed out after %.1fs", settings.adaption_timeout_seconds)
-        return None
-    except httpx.HTTPError as exc:
-        log.warning("adaption unreachable: %s", exc)
-        return None
-
-    if response.status_code != 200:
-        log.warning("adaption HTTP %s: %s", response.status_code, response.text[:200])
-        return None
-
-    try:
-        body = response.json()
-    except ValueError:
-        log.warning("adaption returned non-JSON")
-        return None
-
-    return _normalise_plan(body, candidates)
-
-
-# ---------------------------------------------------------------------------
-# Link 2: Gemini
+# Link 1: Gemini
 # ---------------------------------------------------------------------------
 def _gemini_prompt(
     request: RecommendRequest,
@@ -390,10 +334,28 @@ def _gemini_prompt(
             f"| status {candidate.status} | buy {candidate.item.buy} | sell {candidate.item.sell}"
         )
 
+    upcoming = catalog.upcoming_festivals(today, request.shop.city, limit=4)
+    if upcoming:
+        upcoming_str = "; ".join(
+            f"{f.name} on {f.date.isoformat()} (in {(f.date - today).days} days, "
+            f"lifts: {', '.join(f.categories)}, {f.demand_multiplier}x)"
+            for f in upcoming
+        )
+    else:
+        upcoming_str = "None"
+
     if festival:
         days = (festival.date - today).days
+        if days < 0:
+            when_phrase = f"{-days} days ago"
+        elif days == 0:
+            when_phrase = "today"
+        elif days == 1:
+            when_phrase = "tomorrow"
+        else:
+            when_phrase = f"in {days} days"
         fest = (
-            f"{festival.name} on {festival.date.isoformat()} ({days} days away). "
+            f"{festival.name} on {festival.date.isoformat()} ({when_phrase}). "
             f"It lifts: {', '.join(festival.categories)}. Demand multiplier "
             f"{festival.demand_multiplier}x."
         )
@@ -402,8 +364,10 @@ def _gemini_prompt(
 
     return f"""You are a stock advisor for a small kirana shop in India.
 
-SHOP: {request.shop.name}, {request.shop.city or "India"}.
-FESTIVAL: {fest}
+SHOP: {request.shop.name} ({request.shop.type}), {request.shop.city or "India"}.
+DATE: {today.isoformat()}.
+UPCOMING FESTIVALS: {upcoming_str}.
+CURRENTLY SELECTED FESTIVAL: {fest}
 
 Below is every item you may recommend. Format:
 catalog_id | item | category | on shelf | festival target | status | buy | sell
@@ -422,7 +386,7 @@ Rules:
 - Cover the whole list: every item goes in either "order" or "skip".
 
 Return JSON only:
-{{"order":[{{"catalog_id":"...","qty":0,"reason":"..."}}],"skip":[{{"catalog_id":"...","reason":"..."}}]}}"""
+{{"order":[{{"catalog_id":"...","item":"...","qty":0,"buy":0.0,"sell":0.0,"reason":"..."}}],"skip":[{{"catalog_id":"...","item":"...","reason":"..."}}]}}"""
 
 
 async def _try_gemini(
@@ -430,19 +394,29 @@ async def _try_gemini(
     candidates: list[Candidate],
     festival: Optional[catalog.Festival],
     today: Date,
+    *,
+    timeout: Optional[float] = None,
 ) -> Optional[dict[str, list[dict[str, Any]]]]:
     if not settings.has_gemini:
         return None
 
-    try:
-        raw = await gemini.text_json(
-            _gemini_prompt(request, candidates, festival, today),
-            schema=PLAN_SCHEMA,
-            temperature=0.2,
-            max_tokens=4096,
-        )
-    except gemini.GeminiError as exc:
-        log.warning("gemini recommend failed: %s", exc)
+    prompt = _gemini_prompt(request, candidates, festival, today)
+    raw: Optional[dict[str, Any]] = None
+    for attempt, schema in ((1, PLAN_SCHEMA), (2, None)):
+        try:
+            raw = await gemini.text_json(
+                prompt,
+                schema=schema,
+                system_instruction=RECOMMEND_SYSTEM_INSTRUCTION,
+                temperature=0.2,
+                max_tokens=4096,
+                timeout=timeout,
+            )
+            break
+        except gemini.GeminiError as exc:
+            log.warning("gemini recommend attempt %d failed: %s", attempt, exc)
+
+    if raw is None:
         return None
 
     return _normalise_plan(raw, candidates)
@@ -580,21 +554,21 @@ async def recommend(request: RecommendRequest) -> RecommendResponse:
             ],
         )
 
-    # --- link 1: Adaption ------------------------------------------------
-    plan = await _try_adaption(request, candidates, festival)
-    source = "adaption"
+    # --- link 1: Gemini --------------------------------------------------
+    plan: Optional[dict[str, list[dict[str, Any]]]] = None
+    source = "rules"
+    gemini_failed = False
+    empty_model = False
 
-    # --- link 2: Gemini --------------------------------------------------
-    if plan is None:
-        if settings.has_adaption:
-            notes.append("Adaption model did not answer in time. Used Gemini.")
+    if settings.has_gemini:
         plan = await _try_gemini(request, candidates, festival, today)
-        source = "gemini"
+        if plan is not None:
+            source = "gemini"
+        else:
+            gemini_failed = True
 
-    # --- link 3: rules ---------------------------------------------------
+    # --- link 2: rules ---------------------------------------------------
     if plan is None:
-        if settings.has_gemini:
-            notes.append("Gemini did not answer. Used built-in rules.")
         plan = _rules_plan(candidates, festival, today)
         source = "rules"
 
@@ -602,12 +576,18 @@ async def recommend(request: RecommendRequest) -> RecommendResponse:
 
     # A model that skipped everything is not a recommendation. Never show an
     # empty order when the rules can do better.
-    if not order:
+    if not order and source != "rules":
         log.info("%s returned an empty order, falling back to rules", source)
-        notes.append("The model returned nothing useful. Used built-in rules.")
+        empty_model = True
         plan = _rules_plan(candidates, festival, today)
         source = "rules"
         order, skip = _hydrate(plan, candidates, festival, today)
+
+    if source == "rules":
+        if empty_model:
+            notes.append("Gemini returned nothing useful. Used built-in rules.")
+        elif gemini_failed:
+            notes.append("Gemini did not answer. Used built-in rules.")
 
     if festival:
         notes.append(

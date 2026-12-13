@@ -8,6 +8,8 @@
  *  - Every error becomes a plain sentence, never "Request failed: 500".
  */
 
+import { getFreshToken, session } from "./session";
+
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(
   /\/$/,
   ""
@@ -24,9 +26,22 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path, { method = "GET", body, token, form, timeout = DEFAULT_TIMEOUT_MS } = {}) {
+async function resolveAuthToken(passedToken) {
+  const current = session.get();
+  if (current?.mode === "supabase") {
+    const fresh = await getFreshToken();
+    return fresh || passedToken || null;
+  }
+  return passedToken || null;
+}
+
+async function request(
+  path,
+  { method = "GET", body, token, auth = false, form, timeout = DEFAULT_TIMEOUT_MS } = {}
+) {
   const headers = {};
-  if (token) headers.Authorization = `Bearer ${token}`;
+  const activeToken = auth ? await resolveAuthToken(token) : token;
+  if (activeToken) headers.Authorization = `Bearer ${activeToken}`;
 
   let payload = body;
   if (form) {
@@ -84,19 +99,45 @@ export const api = {
   scan: (file, token) => {
     const form = new FormData();
     form.append("file", file, "shelf.jpg");
-    return request("/scan", { method: "POST", body: form, form: true, token });
+    return request("/scan", { method: "POST", body: form, form: true, token, auth: true });
   },
 
   demoScan: () => request("/scan/demo"),
 
   recommend: (payload, token) =>
-    request("/recommend", { method: "POST", body: payload, token }),
+    request("/recommend", { method: "POST", body: payload, token, auth: true }),
 
   festivals: (city, limit = 12) =>
     request(
       `/recommend/festivals?city=${encodeURIComponent(city || "")}&limit=${limit}`
     ),
 
+  catalog: (q = "", limit = 50) =>
+    request(`/catalog?q=${encodeURIComponent(q || "")}&limit=${limit}`),
+
+  chat: (payload, token) =>
+    request("/chat", {
+      method: "POST",
+      body: payload,
+      token,
+      auth: true,
+      timeout: DEFAULT_TIMEOUT_MS,
+    }),
+
   saveOrder: (payload, token) =>
-    request("/order", { method: "POST", body: payload, token }),
+    request("/order", { method: "POST", body: payload, token, auth: true }),
+
+  listOrders: (limit = 20, token) =>
+    request(`/order?limit=${encodeURIComponent(limit)}`, { token, auth: true }),
+
+  updateOrderStatus: (orderId, status, token) =>
+    request(`/order/${encodeURIComponent(orderId)}/status`, {
+      method: "PATCH",
+      body: { status },
+      token,
+      auth: true,
+    }),
+
+  listScans: (limit = 20, token) =>
+    request(`/scan?limit=${encodeURIComponent(limit)}`, { token, auth: true }),
 };

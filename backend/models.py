@@ -10,12 +10,22 @@ Two jobs:
 from __future__ import annotations
 
 from datetime import date as Date
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, BeforeValidator, Field, field_validator
 
 Status = Literal["Have", "Low", "Missing", "Overstock"]
 Source = Literal["adaption", "gemini", "rules", "demo_cache", "catalog"]
+OrderStatus = Literal["draft", "sent", "received", "cancelled"]
+
+
+def _strip_text(value: object) -> object:
+    if isinstance(value, str):
+        return " ".join(value.split())
+    return value
+
+
+NonEmptyStr = Annotated[str, BeforeValidator(_strip_text), Field(min_length=1)]
 
 
 # ---------------------------------------------------------------------------
@@ -40,7 +50,7 @@ class ShopProfile(BaseModel):
 # Gemini vision output — strict
 # ---------------------------------------------------------------------------
 class GeminiScanItem(BaseModel):
-    item: str = Field(min_length=1, max_length=120)
+    item: Annotated[str, BeforeValidator(_strip_text), Field(min_length=1, max_length=120)]
     brand: Optional[str] = Field(default=None, max_length=80)
     qty: int = Field(default=1, ge=0, le=9999)
     confidence: float = Field(default=0.5, ge=0.0, le=1.0)
@@ -52,11 +62,6 @@ class GeminiScanItem(BaseModel):
             return None
         value = value.strip()
         return value or None
-
-    @field_validator("item")
-    @classmethod
-    def _clean_item(cls, value: str) -> str:
-        return " ".join(value.split())
 
 
 class GeminiScanPayload(BaseModel):
@@ -98,13 +103,21 @@ class ScanResponse(BaseModel):
     gemini_attempts: int = 0
 
 
+class ScanHistoryEntry(BaseModel):
+    scan_id: str
+    source: Source
+    image_url: Optional[str] = None
+    items: list[ScannedItem] = Field(default_factory=list)
+    created_at: Optional[str] = None
+
+
 # ---------------------------------------------------------------------------
 # Recommend API
 # ---------------------------------------------------------------------------
 class ScanLine(BaseModel):
     """What the frontend posts back to /recommend (user may have edited qty)."""
 
-    item: str
+    item: NonEmptyStr
     qty: int = Field(default=0, ge=0, le=9999)
     catalog_id: Optional[str] = None
     catalog_name: Optional[str] = None
@@ -122,7 +135,7 @@ class RecommendRequest(BaseModel):
 class OrderItem(BaseModel):
     """One row of the order table. Margin and status are computed, never modelled."""
 
-    item: str
+    item: NonEmptyStr
     catalog_id: Optional[str] = None
     category: Optional[str] = None
     qty: int = Field(ge=0)
@@ -176,7 +189,7 @@ class OrderLineIn(BaseModel):
     instead of trusting whatever the browser sends.
     """
 
-    item: str
+    item: NonEmptyStr
     catalog_id: Optional[str] = None
     category: Optional[str] = None
     qty: int = Field(default=0, ge=0, le=99999)
@@ -199,10 +212,74 @@ class OrderResponse(BaseModel):
     total_buy: float = 0.0
     exp_revenue: float = 0.0
     exp_profit: float = 0.0
-    status: str = "draft"
+    festival: Optional[str] = None
+    source: Optional[Source] = None
+    status: OrderStatus = "draft"
     created_at: Optional[str] = None
     persisted: bool = False
     note: Optional[str] = None
+
+
+class OrderStatusUpdate(BaseModel):
+    status: OrderStatus
+
+
+# ---------------------------------------------------------------------------
+# Chat & Catalog Search API
+# ---------------------------------------------------------------------------
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    text: Annotated[NonEmptyStr, Field(max_length=1000)]
+
+
+class ChatRequest(BaseModel):
+    message: Annotated[NonEmptyStr, Field(max_length=500)]
+    history: list[ChatTurn] = Field(default_factory=list, max_length=12)
+    shop: Optional[ShopProfile] = None
+    scan: list[ScanLine] = Field(default_factory=list)
+    festival: Optional[str] = None
+    date: Optional[Date] = None
+    order: list[OrderLineIn] = Field(default_factory=list)
+
+
+class ChatItemSuggestion(BaseModel):
+    catalog_id: str
+    item: str
+    category: str
+    action: Literal["order", "skip", "info"] = "info"
+    qty: int = Field(default=1, ge=0, le=500)
+    buy: float
+    sell: float
+    margin: float
+    margin_pct: float
+    low_margin: bool
+    have: Optional[int] = None
+    target: Optional[int] = None
+    status: Optional[Status] = None
+    estimate: bool = True
+    reason: str = ""
+
+
+class ChatResponse(BaseModel):
+    source: Source
+    reply: str
+    festival: Optional[FestivalInfo] = None
+    items: list[ChatItemSuggestion] = Field(default_factory=list)
+    quick_replies: list[str] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
+
+
+class CatalogSearchItem(BaseModel):
+    id: str
+    name: str
+    category: str
+    mrp: float
+    buy: float
+    sell: float
+    margin: float
+    margin_pct: float
+    low_margin: bool
+    baseline: int
 
 
 # ---------------------------------------------------------------------------

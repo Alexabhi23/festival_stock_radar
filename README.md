@@ -40,7 +40,8 @@ A shop with one counter, one phone, and no software. So:
 login → shop profile → shelf photo → /scan → /recommend → order table → PDF → share
 ```
 
-1. **Login.** Email and password via Supabase, or one tap into the demo shop.
+1. **Login.** Phone OTP or email and password via Supabase (with **Sign out** in
+   the header), or one tap into the demo shop.
 2. **Shop profile.** Name, type, city, supplier name and phone. The city decides
    which festivals apply — a Kochi shop does not stock for Lohri.
 3. **Shelf photo.** Resized to 1280px on the phone before it is uploaded, so it
@@ -61,8 +62,41 @@ login → shop profile → shelf photo → /scan → /recommend → order table 
 | Backend | FastAPI + pydantic v2, Python |
 | Database, auth, storage | Supabase (Postgres + RLS + Storage bucket `shelves`) |
 | Vision | Gemini (`GEMINI_MODEL` from env) |
-| Recommender | Adaption fine-tune → Gemini → deterministic rules |
+| Fine-Tuned Model (Offline / Weights) | Adaption Labs **`adaption_qwen3_4b_base_retail_order_decisions_f59b6e39`** (Qwen3-4B-Base LoRA, **85.1% AutoScientist win-rate gain**) |
+| Production Recommender | **Gemini** (`gemini.text_json` → `rules` fallback; optional 8s `ADAPTION_ENDPOINT` hook if LoRA weights are self-hosted) |
 | Hosting | Vercel (frontend), Render (backend) |
+
+### Architecture diagram
+
+```text
+Offline Fine-Tuning (Adaption Labs)
+───────────────────────────────────────────────────────────────────────────────
+adaption/generate.py
+  └─► 500-row Udaipur/kirana JSONL (adaption/out/dataset.jsonl: 450 train / 50 val)
+        └─► Adaption Labs (augmented + deduplicated)
+              └─► AutoScientist LoRA run:
+                  adaption_qwen3_4b_base_retail_order_decisions_f59b6e39
+                  (Qwen3-4B-Base LoRA · 85.1% AutoScientist win-rate gain)
+                  └─► Downloadable LoRA adapter weights (no hosted serverless endpoint)
+
+Live Production Inference (POST /recommend)
+───────────────────────────────────────────────────────────────────────────────
+Phone shelf photo ─► /scan (Gemini Vision) ─► catalog fuzzy-match
+                                                  │
+                                                  ▼
+Shop profile + city + date + shelf scan ──► POST /recommend
+                                                  │
+      ┌───────────────────────────────────────────┴───────────────────────────────────────────┐
+      │ (ADAPTION_ENDPOINT unset in prod — no hosted Adaption serverless endpoint)            │
+      ▼                                                                                       │
+  [1] Gemini (gemini.text_json, responseMimeType="application/json",                          │
+      systemInstruction + strict JSON schema) ──(error/offline)──► [2] Deterministic rules    │
+      │                                                                (recommender formula)  │
+      └───────────────────────────────────────────┬───────────────────────────────────────────┘
+                                                  ▼
+                                   recommender._hydrate()
+                    (enforces catalog buy/sell prices, margins & totals from data/catalog.csv)
+```
 
 ---
 
@@ -112,8 +146,9 @@ Open <http://localhost:3000>.
    It is idempotent, so re-running is safe.
 3. **Authentication → Providers → Email**: enable it. For a demo, turn **off**
    "Confirm email" so a new account can sign in immediately.
-4. **Phone** auth is supported by the schema but needs an SMS provider. Email is
-   enough for the demo.
+4. **Authentication → Providers → Phone**: Phone OTP login is supported in the
+   schema and login UI, and requires an SMS provider configured in Supabase.
+   Email + password works without an SMS provider.
 5. Copy **Project URL**, **anon key** and **service_role key** into `backend/.env`
    and the URL + anon key into `frontend/.env.local`.
 
@@ -155,7 +190,8 @@ npm run verify:pdf
 4. **Start Command:** `uvicorn main:app --host 0.0.0.0 --port $PORT`
 5. **Health Check Path:** `/health`
 6. Environment variables: everything from `backend/.env.example`.
-   Set `FRONTEND_ORIGIN` to your Vercel URL once you have it.
+   Set `FRONTEND_ORIGIN` to your Vercel URL once you have it, and optionally
+   set `CORS_ORIGIN_REGEX` (defaults to allowing `*.vercel.app` previews).
 
 `render.yaml` in the repo root does all of the above as a Blueprint.
 
@@ -167,7 +203,8 @@ npm run verify:pdf
    - `NEXT_PUBLIC_SUPABASE_URL`
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
 3. Deploy. Then go back to Render and set `FRONTEND_ORIGIN` to the Vercel URL so
-   CORS lets the browser through. (`*.vercel.app` previews are already allowed.)
+   CORS lets the browser through. (`CORS_ORIGIN_REGEX` defaults to allowing
+   `*.vercel.app` previews, and can be overridden via env var.)
 
 > **Order matters:** deploy Render first, put its URL in Vercel, deploy Vercel,
 > then put the Vercel URL back in Render. Both sides need to know each other.
@@ -186,16 +223,23 @@ paused itself overnight.
 
 ---
 
-## How the recommender chain works
+## How the recommender works
 
-`/recommend` tries three things in order and tells you which one answered in the
-`source` field. The UI shows it as a badge on every plan.
+### Fine-Tuned Model (Adaption Labs)
+
+We curated a **500-row Udaipur/kirana store stock-ordering JSONL dataset** (`adaption/out/dataset.jsonl`, split **450 / 50** into `adaption/out/train.jsonl` and `adaption/out/val.jsonl`), augmented and deduplicated it on Adaption Labs, and fine-tuned **`adaption_qwen3_4b_base_retail_order_decisions_f59b6e39`** (**Qwen3-4B-Base LoRA**), achieving an **85.1% AutoScientist win-rate gain** on the leaderboard.
+
+### Production Inference (Gemini Fallback)
+
+Because Adaption Labs only provides dataset APIs and downloadable LoRA adapter weights without a hosted serverless inference endpoint, `ADAPTION_ENDPOINT` is not configured in production. Live application inference (`POST /recommend`) is routed directly to **Gemini** (`gemini.text_json` with `responseMimeType="application/json"`) using the identical behavior prompt (`systemInstruction`: `"Given shop type, city, date, upcoming festivals and current stock, output a JSON stock order with item, qty, buy, sell, reason, plus a skip list."`) and strict JSON schema (`{"order": [{"item": ..., "qty": ..., "buy": ..., "sell": ..., "reason": ...}], "skip": [...]}`), with deterministic built-in `rules` as the offline/error fallback (**`Gemini -> rules`**).
+
+`POST /recommend` always reports which engine answered in the `source` field, and the UI displays it as a badge on every plan:
 
 | `source` | What ran | When |
 |---|---|---|
-| `adaption` | The fine-tuned Adaption model | `ADAPTION_ENDPOINT` is set and answered within **8s** |
-| `gemini` | Gemini, text-only | Adaption missing, slow or invalid |
-| `rules` | Built-in formula | Both models missing or unusable |
+| `gemini` | Gemini (`gemini.text_json`, strict JSON) | Default live production path (`ADAPTION_ENDPOINT` unset since Adaption Labs has no hosted inference endpoint) |
+| `rules` | Built-in formula | Gemini missing, offline, errored, or returned an empty order |
+| `adaption` | Self-hosted Adaption LoRA endpoint | Optional hook: only runs if you self-host the exported LoRA weights and set `ADAPTION_ENDPOINT` (8s timeout) |
 
 The rules formula is the specification:
 
@@ -212,18 +256,12 @@ milk pouches and two ghee tins, and both are "Dairy". See `PRICE_BAND_FACTOR` in
 
 > **A model decides WHICH items and HOW MANY. Code decides what they COST.**
 
-Adaption and Gemini are both asked for a *plan* — catalog ids and quantities,
-nothing else:
-
-```json
-{ "order": [{ "catalog_id": "curd-400g", "qty": 6, "reason": "Not on your shelf." }],
-  "skip":  [{ "catalog_id": "butter-100g", "reason": "You have 10. That is enough." }] }
-```
-
-`recommender._hydrate()` then fills in buy price, sell price, margin, margin_pct,
-the low-margin flag, the status chip and all three totals from
+Whether the plan comes from Gemini, a self-hosted Adaption endpoint, or `rules`,
+the model output is normalized into catalog IDs and quantities (`_normalise_plan()`),
+and `recommender._hydrate()` enforces deterministic buy price, sell price, margin,
+`margin_pct`, the low-margin flag, the status chip, and all three totals from
 `data/catalog.csv`. A model that hallucinates a price cannot reach the screen,
-because prices are never read from a model at all.
+because prices are never trusted from a model at all.
 
 Model plans are also validated against the candidate set: an id the app did not
 offer is dropped, and a plan that skips everything falls back to the rules rather
@@ -233,22 +271,31 @@ than showing an empty order.
 
 ## Adaption honesty note
 
-**The fine-tune learns this app's rule, not real shopkeeper behaviour.**
+**The fine-tune learns this app's rule, not real shopkeeper behaviour — and production routes live calls to Gemini.**
 
-Every training label in `adaption/out/dataset.jsonl` is produced by
-`recommender.rules_plan()` — the same deterministic formula the app falls back
-to. A model trained on it learns to apply that rule quickly and fluently, in one
-forward pass, without needing the catalog in context. That is a real win: it is
-faster and cheaper than the rules path plus a catalog lookup.
+Every training label in `adaption/out/dataset.jsonl` (split 450/50 into
+`adaption/out/train.jsonl` and `adaption/out/val.jsonl` via `--val-split`,
+default `0.1`) is produced by `recommender.rules_plan()` — the same deterministic
+formula the app falls back to. Augmented and deduplicated on Adaption Labs, the
+resulting **Qwen3-4B-Base LoRA** model (`adaption_qwen3_4b_base_retail_order_decisions_f59b6e39`)
+achieved an **85.1% AutoScientist win-rate gain** on the leaderboard by applying
+that rule cleanly in one forward pass.
 
 What it does **not** learn is which items actually sell out before Diwali in a
 specific neighbourhood, because we had no sales data. Nobody on this team had 500
 real shop ledgers at hour 12 of a hackathon. If you are judging this and the
 question is "is the model trained on real shop data?", the answer is no.
 
+And operationally: Adaption Labs exports downloadable LoRA adapter weights rather
+than hosting a serverless inference endpoint, so the live deployed app does not
+call an Adaption API at runtime — `POST /recommend` routes live inference to
+**Gemini → rules** (while retaining the optional 8s `ADAPTION_ENDPOINT` hook in
+`backend/recommender.py` for self-hosting the downloaded LoRA weights).
+
 What *is* real: the 101-item catalog with real prices, the 28-festival calendar
-with regional demand multipliers, the scenario variety, the validation, and the
-three-link fallback chain. The fine-tune is the proof of concept.
+with regional demand multipliers, the 500-row Udaipur/kirana JSONL dataset, the
+Adaption Labs fine-tune (`adaption_qwen3_4b_base_retail_order_decisions_f59b6e39`),
+the deterministic hydration/validation, and the `Gemini → rules` production chain.
 
 Gemini's job in `generate.py` is to invent *scenarios* — a believable shop, city,
 festival and shelf. It never invents the answer.
@@ -263,7 +310,7 @@ Full runbook: [`adaption/train.md`](adaption/train.md).
 |---|---|---|
 | 1 | Public repo, clear commits, README | 11 commits, one per step |
 | 2 | Strict JSON from Gemini, pydantic validation, retry once | `backend/routes/scan.py`, `backend/models.py` |
-| 3 | Adaption (8s) → Gemini → rules, `source` in the response, badge in the UI | `backend/recommender.py`, `frontend/components/Chips.js` |
+| 3 | Production `Gemini → rules` routing (Adaption LoRA fine-tuned offline; optional 8s `ADAPTION_ENDPOINT` hook if self-hosted), `source` in the response, badge in the UI | `backend/recommender.py`, `frontend/components/Chips.js` |
 | 4 | Margin, totals, status computed in code, never by a model | `backend/catalog.py`, `backend/routes/order.py` |
 | 5 | Prices from the catalog CSV, `~` on estimates, all cells editable | `data/catalog.csv`, `frontend/app/order/page.js` |
 | 6 | Margin under 5% flagged "low margin" | `catalog.money()`, `frontend/components/Chips.js` |
@@ -304,19 +351,20 @@ frontend/
 backend/
   main.py         app, CORS, /health
   catalog.py      CSV loading, prices, margins, fuzzy matching, festival picker
-  recommender.py  the Adaption → Gemini → rules chain
+  recommender.py  Gemini → rules live recommender (with optional 8s ADAPTION_ENDPOINT hook) and `_hydrate()` pricing
   gemini.py       one httpx wrapper over generateContent
   db.py           Supabase over REST, RLS-respecting
   seed.py         CSV validation + idempotent seeding
   routes/         scan.py, recommend.py, order.py
   cache/          demo_scan.json — the one cached scan
-  tests/          42 tests, no network
+  tests/          43+ tests, no network
   supabase_schema.sql
 data/
   catalog.csv     101 kirana items with aliases, MRP and estimated buy price
   festivals.csv   28 festivals with region, categories and demand multiplier
 adaption/
-  generate.py     500+ row dataset builder
+  generate.py     500+ row dataset builder (`--offline`, `--date`, `--val-split`)
+  out/            dataset.jsonl, train.jsonl, val.jsonl, dataset.stats.json
   train.md        upload and AutoScientist runbook
 ```
 
@@ -329,9 +377,15 @@ Honest list. See the end of the build log for the current state.
 - **Deployment is not done.** The repo ships `render.yaml` and `frontend/vercel.json`
   and the exact steps above, but no live URLs — deploying needs account access
   this build did not have.
-- **No live Gemini, Adaption or Supabase run.** Those need keys. Every code path
-  is exercised with the fallbacks instead, and the scan/recommend/order paths are
-  covered by tests that do not need the network.
+- **Adaption LoRA has no hosted serverless endpoint.** We trained
+  `adaption_qwen3_4b_base_retail_order_decisions_f59b6e39` (85.1% AutoScientist
+  win-rate gain) on Adaption Labs, which provides dataset APIs and downloadable
+  LoRA adapter weights rather than a hosted inference endpoint. Live `/recommend`
+  traffic therefore routes through `Gemini → rules` unless you self-host the
+  adapter and set `ADAPTION_ENDPOINT`.
+- **No live Gemini or Supabase keys committed.** Keys live in env vars. Every
+  code path has an offline fallback (`rules` / demo mode), and the
+  scan/recommend/order paths are covered by tests that do not need the network.
 - **Festival dates are hand-maintained** in `data/festivals.csv`. They are
   approximate and not tied to any panchang API.
 - **Price bands are a heuristic.** `PRICE_BAND_FACTOR` infers how fast an item

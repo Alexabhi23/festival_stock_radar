@@ -5,6 +5,7 @@ Build the Adaption training set: 500+ JSONL rows derived from /data.
     python generate.py                 # Gemini invents scenarios, 500 rows
     python generate.py --rows 800
     python generate.py --offline       # no API key needed, seeded scenarios
+    python generate.py --offline --date 2026-12-13 --val-split 0.1
 
 WHAT GEMINI WRITES, AND WHAT IT DOES NOT
 ----------------------------------------
@@ -34,7 +35,7 @@ import json
 import random
 import sys
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 
 ADAPTION_DIR = Path(__file__).resolve().parent
@@ -58,12 +59,24 @@ BATCH_SIZE = 8
 MAX_ATTEMPTS = 80
 OUT_DIR = ADAPTION_DIR / "out"
 OUT_FILE = OUT_DIR / "dataset.jsonl"
+TRAIN_FILE = OUT_DIR / "train.jsonl"
+VAL_FILE = OUT_DIR / "val.jsonl"
 
-SHOP_NAMES = [
-    "Sharma Kirana", "Gupta General Store", "Patel Provision", "Nair Stores",
-    "Reddy Kirana", "Singh Super Mart", "Devi Dairy", "Bose Store",
-    "Iyer Grocery", "Khan Brothers", "Joshi Kirana", "Menon Stores",
-]
+SHOP_TYPE_BY_NAME: dict[str, str] = {
+    "Sharma Kirana": "Kirana",
+    "Gupta General Store": "General store",
+    "Patel Provision": "Kirana",
+    "Nair Stores": "General store",
+    "Reddy Kirana": "Kirana",
+    "Singh Super Mart": "General store",
+    "Devi Dairy": "Dairy",
+    "Bose Store": "General store",
+    "Iyer Grocery": "Kirana",
+    "Khan Brothers": "General store",
+    "Joshi Kirana": "Kirana",
+    "Menon Stores": "General store",
+}
+SHOP_NAMES = list(SHOP_TYPE_BY_NAME.keys())
 SUPPLIERS = [
     "Gupta Distributors", "Shah Wholesale", "Metro Suppliers", "Bansal Traders",
     "Sri Balaji Agencies", "Natarajan & Sons", "Ahuja Wholesale", "Kolkata Traders",
@@ -88,7 +101,9 @@ class Scenario:
 # ---------------------------------------------------------------------------
 # Scenario generation
 # ---------------------------------------------------------------------------
-def offline_scenarios(count: int, rng: random.Random) -> list[Scenario]:
+def offline_scenarios(
+    count: int, rng: random.Random, today: date = date(2026, 12, 13)
+) -> list[Scenario]:
     """
     Deterministic, seeded scenarios. No API key, fully reproducible.
 
@@ -97,21 +112,27 @@ def offline_scenarios(count: int, rng: random.Random) -> list[Scenario]:
     """
     items = list(catalog.load_catalog())
     festivals = list(catalog.load_festivals())
-    today = date(2026, 12, 13)
+    near_term = [f for f in festivals if 0 <= (f.date - today).days <= 60]
+    remaining = [f for f in festivals if f not in near_term]
 
     scenarios: list[Scenario] = []
     for _ in range(count):
-        festival = rng.choice(festivals)
+        if near_term and remaining:
+            festival = rng.choice(near_term) if rng.random() < 0.70 else rng.choice(remaining)
+        else:
+            festival = rng.choice(near_term or remaining or festivals)
+
         city = rng.choice(list(catalog.CITY_REGIONS.keys())).title()
+        shop_name = rng.choice(SHOP_NAMES)
         shop = ShopProfile(
-            name=rng.choice(SHOP_NAMES),
-            type=rng.choice(SHOP_TYPES),
+            name=shop_name,
+            type=SHOP_TYPE_BY_NAME.get(shop_name, "Kirana"),
             city=city,
             supplier_name=rng.choice(SUPPLIERS),
             supplier_phone=f"9{rng.randint(100000000, 899999999)}",
         )
 
-        # A shelf holds 8-20 distinct products, mostly from the categories this
+        # A shelf holds 7-18 distinct products, mostly from the categories this
         # festival cares about, plus a few everyday items.
         festive_pool = [i for i in items if i.category in festival.categories]
         everyday_pool = [i for i in items if i.category not in festival.categories]
@@ -144,16 +165,22 @@ def parse_scenarios(raw: dict, today: date) -> list[Scenario]:
             continue
 
         shelf: list[tuple[str, int]] = []
+        seen_ids: set[str] = set()
         for row in entry.get("shelf") or []:
             if not isinstance(row, dict):
                 continue
             catalog_id = str(row.get("catalog_id") or "").strip()
-            if catalog_id not in known:
+            if catalog_id not in known or catalog_id in seen_ids:
                 continue
-            try:
-                qty = max(0, min(60, int(row.get("qty") or 0)))
-            except (TypeError, ValueError):
+            seen_ids.add(catalog_id)
+            raw_qty = row.get("qty")
+            if isinstance(raw_qty, bool):
                 qty = 0
+            else:
+                try:
+                    qty = max(0, min(60, int(raw_qty or 0)))
+                except (TypeError, ValueError):
+                    qty = 0
             shelf.append((catalog_id, qty))
 
         if len(shelf) < 5:
@@ -304,34 +331,88 @@ def build_row(scenario: Scenario) -> dict | None:
     }
 
 
+def _extract_candidate_ids(user_prompt: str, known: dict) -> set[str]:
+    ids: set[str] = set()
+    for line in user_prompt.splitlines():
+        if " | " not in line:
+            continue
+        candidate_id = line.split(" | ", 1)[0].strip()
+        if candidate_id in known:
+            ids.add(candidate_id)
+    return ids
+
+
 def validate_row(row: dict) -> bool:
-    """Every catalog id in the answer must exist, and every qty must be sane."""
+    """Every catalog id in the answer must match prompt candidates, with sane qty and reason."""
     known = catalog.by_id()
     try:
+        user_prompt = row["messages"][1]["content"]
         answer = json.loads(row["messages"][-1]["content"])
-    except (KeyError, IndexError, json.JSONDecodeError):
+    except (KeyError, IndexError, TypeError, json.JSONDecodeError):
         return False
 
-    if not answer.get("order"):
+    if not isinstance(user_prompt, str) or not isinstance(answer, dict):
+        return False
+
+    candidate_ids = _extract_candidate_ids(user_prompt, known)
+    if not candidate_ids:
+        return False
+
+    order = answer.get("order")
+    skip = answer.get("skip", [])
+    if not isinstance(order, list) or not order or not isinstance(skip, list):
         return False
 
     seen: set[str] = set()
-    for entry in answer["order"]:
+    for entry in order:
+        if not isinstance(entry, dict):
+            return False
         catalog_id = entry.get("catalog_id")
         if catalog_id not in known or catalog_id in seen:
             return False
         seen.add(catalog_id)
         qty = entry.get("qty")
-        if not isinstance(qty, int) or not 0 < qty <= 500:
+        if isinstance(qty, bool) or not isinstance(qty, int) or not 0 < qty <= 500:
+            return False
+        reason = entry.get("reason")
+        if not isinstance(reason, str) or not reason.strip():
             return False
 
-    for entry in answer.get("skip", []):
+    for entry in skip:
+        if not isinstance(entry, dict):
+            return False
         catalog_id = entry.get("catalog_id")
         if catalog_id not in known or catalog_id in seen:
             return False
         seen.add(catalog_id)
+        reason = entry.get("reason")
+        if not isinstance(reason, str) or not reason.strip():
+            return False
 
-    return True
+    return seen == candidate_ids
+
+
+def split_rows(
+    rows: list[dict], val_split: float, seed: int
+) -> tuple[list[dict], list[dict]]:
+    if not rows or val_split <= 0.0:
+        return list(rows), []
+    val_count = round(len(rows) * val_split)
+    if val_count == 0 and len(rows) >= 2:
+        val_count = 1
+    if val_count >= len(rows):
+        val_count = len(rows) - 1
+    split_rng = random.Random(seed)
+    val_indices = set(split_rng.sample(range(len(rows)), val_count))
+    train_rows = [row for idx, row in enumerate(rows) if idx not in val_indices]
+    val_rows = [row for idx, row in enumerate(rows) if idx in val_indices]
+    return train_rows, val_rows
+
+
+def _write_jsonl(path: Path, rows: list[dict]) -> None:
+    with path.open("w", encoding="utf-8") as handle:
+        for row in rows:
+            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
 # ---------------------------------------------------------------------------
@@ -339,7 +420,7 @@ def validate_row(row: dict) -> bool:
 # ---------------------------------------------------------------------------
 async def main_async(args) -> int:
     rng = random.Random(SEED)
-    today = date.today()
+    today = args.date or (date(2026, 12, 13) if args.offline else date.today())
     festival_names = sorted({f.name for f in catalog.load_festivals()})
 
     rows: list[dict] = []
@@ -361,11 +442,11 @@ async def main_async(args) -> int:
     use_gemini = gemini.is_configured() and not args.offline
     if not use_gemini:
         reason = "--offline" if args.offline else "GEMINI_API_KEY not set"
-        print(f"Scenario source: seeded ({reason})")
+        print(f"Scenario source: seeded ({reason}), date={today.isoformat()}")
         # Seeded scenarios are cheap, so over-generate and let validation filter.
-        take(offline_scenarios(args.rows * 2, rng))
+        take(offline_scenarios(args.rows * 2, rng, today))
     else:
-        print(f"Scenario source: {__import__('config').settings.gemini_model}")
+        print(f"Scenario source: {__import__('config').settings.gemini_model}, date={today.isoformat()}")
         attempts = 0
         while len(rows) < args.rows and attempts < MAX_ATTEMPTS:
             attempts += 1
@@ -386,18 +467,18 @@ async def main_async(args) -> int:
 
         if len(rows) < args.rows:
             print(f"  only reached {len(rows)} rows from Gemini; topping up with seeded scenarios")
-            take(offline_scenarios(args.rows, rng))
+            take(offline_scenarios((args.rows - len(rows)) * 2, rng, today))
+
+    train_rows, val_rows = split_rows(rows, args.val_split, SEED)
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    with OUT_FILE.open("w", encoding="utf-8") as handle:
-        for row in rows:
-            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+    _write_jsonl(OUT_FILE, rows)
+    _write_jsonl(TRAIN_FILE, train_rows)
+    _write_jsonl(VAL_FILE, val_rows)
 
     # A small committed sample so the format is readable without running this.
     sample_path = ADAPTION_DIR / "sample.jsonl"
-    with sample_path.open("w", encoding="utf-8") as handle:
-        for row in rows[:3]:
-            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+    _write_jsonl(sample_path, rows[:3])
 
     festivals = {}
     for row in rows:
@@ -406,6 +487,10 @@ async def main_async(args) -> int:
 
     stats = {
         "rows": len(rows),
+        "train_rows": len(train_rows),
+        "val_rows": len(val_rows),
+        "val_split": args.val_split,
+        "date": today.isoformat(),
         "scenarios_seen": scenarios_seen,
         "rejected": rejected,
         "target": args.rows,
@@ -418,20 +503,21 @@ async def main_async(args) -> int:
         ),
     }
     (OUT_DIR / "dataset.stats.json").write_text(
-        json.dumps(stats, indent=2), encoding="utf-8"
+        json.dumps(stats, indent=2) + "\n", encoding="utf-8"
     )
 
     print()
     print(f"rows written : {len(rows)}  -> {OUT_FILE}")
+    print(f"train / val  : {len(train_rows)} / {len(val_rows)} (val_split={args.val_split})")
     print(f"rejected     : {rejected}")
     print(f"festivals    : {len(festivals)} covered")
     print(f"avg order    : {stats['avg_order_rows']} rows per scenario")
 
-    if len(rows) < 500:
-        print(f"\nWARNING: {len(rows)} rows is under the 500 the brief asks for.")
+    if len(rows) < args.rows:
+        print(f"\nWARNING: {len(rows)} rows is under the {args.rows} target.")
         return 1
 
-    print("\nOK: 500+ valid rows.")
+    print(f"\nOK: {len(rows)} valid rows (target {args.rows}).")
     return 0
 
 
@@ -443,7 +529,21 @@ def main() -> int:
         action="store_true",
         help="Skip Gemini and use seeded scenarios. Reproducible, no API key.",
     )
+    parser.add_argument(
+        "--date",
+        type=date.fromisoformat,
+        default=None,
+        help="Reference date in YYYY-MM-DD (default: 2026-12-13 for --offline, today otherwise).",
+    )
+    parser.add_argument(
+        "--val-split",
+        type=float,
+        default=0.1,
+        help="Validation split fraction in [0.0, 1.0) (default: 0.1).",
+    )
     args = parser.parse_args()
+    if not 0.0 <= args.val_split < 1.0:
+        parser.error("--val-split must be in [0.0, 1.0)")
 
     import asyncio
 

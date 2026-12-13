@@ -24,9 +24,41 @@ export function getSupabase() {
       auth: {
         persistSession: true,
         autoRefreshToken: true,
-        detectSessionInUrl: false,
+        detectSessionInUrl: true,
       },
     });
   }
   return cached;
+}
+
+export async function getFreshAccessToken() {
+  const supabase = getSupabase();
+  if (!supabase) return null;
+  try {
+    const { data, error } = await supabase.auth.getSession();
+    if (error || !data?.session?.access_token) return null;
+    return data.session.access_token;
+  } catch {
+    return null;
+  }
+}
+
+export function subscribeAuth(onSession) {
+  const supabase = getSupabase();
+  if (!supabase) return () => {};
+
+  supabase.auth
+    .getSession()
+    .then(({ data }) => {
+      onSession(data?.session || null, "INITIAL_SESSION");
+    })
+    .catch(() => {});
+
+  const { data } = supabase.auth.onAuthStateChange((event, supaSession) => {
+    onSession(supaSession || null, event);
+  });
+
+  return () => {
+    data?.subscription?.unsubscribe();
+  };
 }

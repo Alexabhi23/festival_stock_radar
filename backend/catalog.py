@@ -250,6 +250,9 @@ CITY_REGIONS: dict[str, tuple[str, ...]] = {
     "mumbai": ("West India",), "pune": ("West India",), "nagpur": ("West India",),
     "ahmedabad": ("West India",), "surat": ("West India",), "vadodara": ("West India",),
     "indore": ("West India",), "bhopal": ("West India",), "rajkot": ("West India",),
+    "udaipur": ("North India", "West India"),
+    "jodhpur": ("North India", "West India"),
+    "kota": ("North India", "West India"),
     # North
     "delhi": ("North India",), "new delhi": ("North India",), "gurgaon": ("North India",),
     "noida": ("North India",), "jaipur": ("North India",), "lucknow": ("North India",),
@@ -354,17 +357,21 @@ MATCH_THRESHOLD = 70.0
 
 
 @lru_cache(maxsize=1)
-def _match_index() -> tuple[tuple[str, str], ...]:
-    """(searchable text, catalog id) pairs: names first, then every alias."""
+def _match_index() -> tuple[tuple[tuple[str, str], ...], tuple[str, ...]]:
+    """(searchable text, catalog id) pairs and parallel choices tuple."""
     pairs: list[tuple[str, str]] = []
+    choices: list[str] = []
     for item in load_catalog():
-        pairs.append((item.name.lower(), item.id))
+        lower_name = item.name.lower()
+        pairs.append((lower_name, item.id))
+        choices.append(lower_name)
         for alias in item.aliases:
             pairs.append((alias, item.id))
-    return tuple(pairs)
+            choices.append(alias)
+    return tuple(pairs), tuple(choices)
 
 
-def match_item(text: str, brand: Optional[str] = None) -> tuple[Optional[CatalogItem], float]:
+def match_item(text: Optional[str], brand: Optional[str] = None) -> tuple[Optional[CatalogItem], float]:
     """
     Map whatever the model saw on the shelf to a catalog row.
 
@@ -372,15 +379,15 @@ def match_item(text: str, brand: Optional[str] = None) -> tuple[Optional[Catalog
     the caller shows those to the shopkeeper as "not in your list" rather than
     guessing, because a wrong price is worse than a missing one.
     """
-    query = " ".join(part for part in [(brand or "").strip(), (text or "").strip()] if part)
+    safe_text = (text or "").strip()
+    safe_brand = (brand or "").strip()
+    query = " ".join(part for part in (safe_brand, safe_text) if part)
     if not query:
         return None, 0.0
 
-    index = _match_index()
+    index, choices = _match_index()
     if not index:
         return None, 0.0
-
-    choices = [entry[0] for entry in index]
 
     # WRatio forgives word order and partial words; token_set_ratio handles
     # "atta 5 kg" vs "aashirvaad atta 5kg".
@@ -393,9 +400,9 @@ def match_item(text: str, brand: Optional[str] = None) -> tuple[Optional[Catalog
     if best is None:
         # One more pass: brand + item sometimes drags a good match under the
         # cutoff. Try the bare item text before giving up.
-        if brand:
+        if safe_brand and safe_text:
             best = process.extractOne(
-                text.lower(), choices, scorer=fuzz.WRatio, score_cutoff=MATCH_THRESHOLD
+                safe_text.lower(), choices, scorer=fuzz.WRatio, score_cutoff=MATCH_THRESHOLD
             )
         if best is None:
             return None, 0.0

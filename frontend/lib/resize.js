@@ -55,20 +55,8 @@ export async function resizeForUpload(file, maxEdge = MAX_EDGE, quality = JPEG_Q
   const width = Math.max(1, Math.round(originalWidth * scale));
   const height = Math.max(1, Math.round(originalHeight * scale));
 
-  if (scale === 1 && file.size <= 1_200_000) {
-    // Already small enough — skip the canvas and send the original bytes.
-    if (typeof source.close === "function") source.close();
-    return {
-      blob: file,
-      width: originalWidth,
-      height: originalHeight,
-      originalWidth,
-      originalHeight,
-      resized: false,
-      scale: 1,
-    };
-  }
-
+  // Always normalize through <canvas> when possible so EXIF orientation from
+  // phone cameras (e.g. small sideways JPEGs) is baked into upright pixels.
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
@@ -76,6 +64,17 @@ export async function resizeForUpload(file, maxEdge = MAX_EDGE, quality = JPEG_Q
   const context = canvas.getContext("2d");
   if (!context) {
     if (typeof source.close === "function") source.close();
+    if (scale === 1 && file.size <= 1_200_000) {
+      return {
+        blob: file,
+        width: originalWidth,
+        height: originalHeight,
+        originalWidth,
+        originalHeight,
+        resized: false,
+        scale: 1,
+      };
+    }
     throw new Error("This phone cannot resize the photo. Please try another one.");
   }
 
@@ -99,7 +98,7 @@ export async function resizeForUpload(file, maxEdge = MAX_EDGE, quality = JPEG_Q
     height,
     originalWidth,
     originalHeight,
-    resized: true,
+    resized: scale < 1,
     scale,
   };
 }

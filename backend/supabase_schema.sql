@@ -207,7 +207,13 @@ drop policy if exists "orders update own" on public.orders;
 create policy "orders update own" on public.orders
   for update to authenticated
   using (user_id = auth.uid())
-  with check (user_id = auth.uid());
+  with check (
+    user_id = auth.uid()
+    and exists (
+      select 1 from public.shops s
+      where s.id = orders.shop_id and s.user_id = auth.uid()
+    )
+  );
 
 drop policy if exists "orders delete own" on public.orders;
 create policy "orders delete own" on public.orders
@@ -289,6 +295,18 @@ create policy "shelves read own" on storage.objects
 drop policy if exists "shelves insert own" on storage.objects;
 create policy "shelves insert own" on storage.objects
   for insert to authenticated
+  with check (
+    bucket_id = 'shelves'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+drop policy if exists "shelves update own" on storage.objects;
+create policy "shelves update own" on storage.objects
+  for update to authenticated
+  using (
+    bucket_id = 'shelves'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  )
   with check (
     bucket_id = 'shelves'
     and (storage.foldername(name))[1] = auth.uid()::text

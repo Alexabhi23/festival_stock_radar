@@ -18,17 +18,29 @@ services:
         value: "3.12.7"
       - key: GEMINI_MODEL
         value: gemini-2.5-flash
+      - key: GEMINI_TIMEOUT_SECONDS
+        value: "25"
       - key: GEMINI_API_KEY
         sync: false
       - key: ADAPTION_API_KEY
         sync: false
       - key: ADAPTION_ENDPOINT
         sync: false
+      - key: ADAPTION_TIMEOUT_SECONDS
+        value: "8"
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_ANON_KEY
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
+      - key: SUPABASE_STORAGE_BUCKET
+        value: shelves
       - key: FRONTEND_ORIGIN
         sync: false
+      - key: CORS_ORIGIN_REGEX
+        sync: false
+      - key: MAX_UPLOAD_BYTES
+        value: "8388608"
+      - key: LOG_LEVEL
+        value: INFO

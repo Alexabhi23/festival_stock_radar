@@ -65,13 +65,15 @@ export async function shareOrderPdf({ blob, filename, text, phone }) {
 
   downloadBlob(blob, filename);
 
+  let copied = false;
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
+      copied = true;
     }
   } catch {
     // Clipboard needs permission. The text is still on screen and in the link.
   }
 
-  return { method: "download", whatsappUrl: whatsappUrl(phone, text) };
+  return { method: "download", whatsappUrl: whatsappUrl(phone, text), copied };
 }

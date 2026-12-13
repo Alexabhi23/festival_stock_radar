@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Optional
 
 from dotenv import load_dotenv
 
@@ -79,6 +80,7 @@ class Settings:
 
     # --- App -----------------------------------------------------------
     frontend_origin: str = _env("FRONTEND_ORIGIN", "http://localhost:3000")
+    cors_origin_regex: Optional[str] = _env("CORS_ORIGIN_REGEX") or None
     max_upload_bytes: int = _env_int("MAX_UPLOAD_BYTES", 8 * 1024 * 1024)
     log_level: str = _env("LOG_LEVEL", "INFO")
 

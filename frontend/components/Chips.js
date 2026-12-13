@@ -1,5 +1,5 @@
 /**
- * The three small labels that carry most of the meaning in this app.
+ * The small labels that carry most of the meaning in this app.
  *
  * Chip colours are fixed by the brief:
  *   Have = pista, Low = haldi, Missing = mirchi, Overstock = ink
@@ -12,10 +12,19 @@ const STATUS_CLASS = {
   overstock: "overstock",
 };
 
+const STATUS_LABEL = {
+  have: "have · ठीक",
+  low: "low · कम",
+  missing: "missing · नहीं है",
+  overstock: "overstock · ज़्यादा",
+};
+
 export function StatusChip({ status }) {
   const key = String(status || "").toLowerCase();
   return (
-    <span className={`chip ${STATUS_CLASS[key] || ""}`}>{status || "—"}</span>
+    <span className={`chip ${STATUS_CLASS[key] || ""}`}>
+      {STATUS_LABEL[key] || status || "—"}
+    </span>
   );
 }
 
@@ -27,7 +36,7 @@ export function LowMarginFlag({ show }) {
   if (!show) return null;
   return (
     <span className="chip flag" title="You make less than 5% on this item">
-      low margin
+      low margin · कम मार्जिन
     </span>
   );
 }

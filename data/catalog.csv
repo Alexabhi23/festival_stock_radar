@@ -19,7 +19,7 @@ Rajma 500g,Pulses,"rajma|kidney beans|red kidney beans",95,85
 Kabuli Chana 1kg,Pulses,"kabuli chana|chickpeas|chole|white chana",140,126
 Kala Chana 500g,Pulses,"kala chana|black chana|desi chana",60,54
 Sunflower Oil 1L,Oil & Ghee,"sunflower oil|refined oil|tel|cooking oil 1l",165,152
-Mustard Oil 1L,Oil & Ghee,"mustard oil|sarson tel|kachi ghani mustard",180,165
+Mustard Oil 1L,Oil & Ghee,"mustard oil|sarson tel|sarso tel|sarson ka tel|kachi ghani mustard",180,165
 Groundnut Oil 1L,Oil & Ghee,"groundnut oil|moongfali tel|peanut oil",220,202
 Refined Oil 5L,Oil & Ghee,"refined oil 5l|oil tin|5 litre oil",790,735
 Ghee 500ml,Oil & Ghee,"ghee|desi ghee|clarified butter|pure ghee",380,348
@@ -38,7 +38,7 @@ Cumin Seeds 100g,Spices,"cumin|jeera|jeera seeds",55,47
 Mustard Seeds 100g,Spices,"mustard seeds|rai|sarson seeds",25,21
 Cardamom 50g,Spices,"cardamom|elaichi|choti elaichi|green cardamom",190,165
 Cloves 50g,Spices,"cloves|laung|lavang",95,82
-Bay Leaf 25g,Spices,"bay leaf|tej patta|tej patta",25,21
+Bay Leaf 25g,Spices,"bay leaf|tej patta",25,21
 Asafoetida 50g,Spices,"asafoetida|hing|heeng",85,74
 Namkeen Mixture 200g,Snacks,"namkeen|mixture|bhujia|sev|farsan",55,47
 Aloo Bhujia 200g,Snacks,"aloo bhujia|bikaneri bhujia|haldiram bhujia|bhujia",60,51
@@ -47,11 +47,11 @@ Salted Peanuts 200g,Snacks,"peanuts|moongfali|salted peanuts|groundnut",45,38
 Bhakarwadi 200g,Snacks,"bhakarwadi|chakli|murukku",70,60
 Frozen Samosa 6pc,Snacks,"samosa|frozen samosa|punjabi samosa",90,76
 Glucose Biscuits 200g,Biscuits,"glucose biscuit|parle g|biscuit|glucose biscuits",30,26
-Marie Biscuits 250g,Biscuits,"marie biscuit|british marie|marie",45,39
+Marie Biscuits 250g,Biscuits,"marie biscuit|britannia marie|marie",45,39
 Cream Biscuits 120g,Biscuits,"cream biscuit|oreo|bourbon|cream biscuits",40,34
 Butter Cookies 200g,Biscuits,"cookies|good day|butter cookies|biscuits",55,47
 Tea Powder 250g,Beverages,"tea|chai patti|red label|tea powder|chai",145,130
-Instant Coffee 50g,Beverages,"coffee|bru coffee|instant coffee|nEscafe",105,92
+Instant Coffee 50g,Beverages,"coffee|bru coffee|instant coffee|nescafe",105,92
 Green Tea 25 Bags,Beverages,"green tea|tea bags|herbal tea",160,140
 Soft Drink 750ml,Beverages,"cold drink|soft drink|coke|pepsi|thums up|cola",45,38
 Packaged Water 1L,Beverages,"water bottle|bisleri|mineral water|water 1l",20,17
@@ -83,7 +83,7 @@ Brass Kalash,Pooja,"kalash|kalash lota|brass kalash",450,400
 Bath Soap 100g,Personal Care,"soap|bath soap|lux|lifebuoy|sabun",42,37
 Shampoo Sachet,Personal Care,"shampoo|shampoo sachet|clinic plus|sachet",2,1.7
 Toothpaste 100g,Personal Care,"toothpaste|colgate|pepsodent|tooth paste",95,85
-Hair Oil 200ml,Personal Care,"hair oil|parachute|coconut hair oil|tel",120,106
+Hair Oil 200ml,Personal Care,"hair oil|parachute|coconut hair oil|balon ka tel",120,106
 Detergent Powder 1kg,Personal Care,"detergent|surf excel|washing powder|detergent powder",130,116
 Dishwash Bar,Personal Care,"dishwash|vim bar|utensil bar|dish wash",20,17
 Sanitary Pads 8pc,Personal Care,"sanitary pad|whisper|pads|sanitary napkin",95,84

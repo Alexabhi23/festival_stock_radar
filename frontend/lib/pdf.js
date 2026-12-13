@@ -82,9 +82,11 @@ export async function buildOrderPdf({ shop, items, festival, orderId }) {
 
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9);
-  doc.text(ascii(shop?.name || "Shop"), MARGIN, 19);
+  doc.text(ascii(shop?.name || "Shop") || "Shop", MARGIN, 19);
   doc.text(today(), PAGE.width - MARGIN, 12, { align: "right" });
-  doc.text(`Ref: ${ascii(orderId || "draft")}`, PAGE.width - MARGIN, 19, { align: "right" });
+  doc.text(`Ref: ${ascii(orderId || "draft") || "draft"}`, PAGE.width - MARGIN, 19, {
+    align: "right",
+  });
 
   // ---- Parties ----------------------------------------------------------
   let y = 36;
@@ -98,21 +100,22 @@ export async function buildOrderPdf({ shop, items, festival, orderId }) {
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9);
   y += 5;
-  doc.text(ascii(shop?.name || "-"), MARGIN, y);
-  doc.text(ascii(shop?.supplier_name || "Not set"), MARGIN + usable / 2, y);
+  doc.text(ascii(shop?.name || "-") || "-", MARGIN, y);
+  doc.text(ascii(shop?.supplier_name || "Not set") || "Not set", MARGIN + usable / 2, y);
 
   y += 4.5;
   doc.text(ascii(shop?.city || ""), MARGIN, y);
   doc.text(
-    shop?.supplier_phone ? `Phone: ${ascii(shop.supplier_phone)}` : "Phone: -",
+    shop?.supplier_phone ? `Phone: ${ascii(shop.supplier_phone) || "-"}` : "Phone: -",
     MARGIN + usable / 2,
     y
   );
 
-  if (festival) {
+  const festivalLabel = festival ? ascii(festival) : "";
+  if (festivalLabel) {
     y += 4.5;
     doc.setFont("helvetica", "bold");
-    doc.text(`For: ${ascii(festival)}`, MARGIN, y);
+    doc.text(`For: ${festivalLabel}`, MARGIN, y);
     doc.setFont("helvetica", "normal");
   }
 
@@ -176,8 +179,8 @@ export async function buildOrderPdf({ shop, items, festival, orderId }) {
     doc.setTextColor(...INK);
     doc.text(String(index + 1), columns.index, y);
 
-    const name = ascii(row.item);
-    const clipped = name.length > 46 ? `${name.slice(0, 45)}…`.replace("…", "...") : name;
+    const name = ascii(row.item) || "Kirana item";
+    const clipped = name.length > 46 ? `${name.slice(0, 45)}...` : name;
     doc.text(clipped, columns.product, y);
     doc.text(String(qty), columns.qty, y, { align: "right" });
     doc.text(money(rate), columns.buy, y, { align: "right" });

@@ -18,21 +18,22 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any, Optional
+from typing import Any, Optional, get_args
 
-from fastapi import APIRouter, File, Header, HTTPException, UploadFile
+from fastapi import APIRouter, File, Header, HTTPException, Query, UploadFile
 from pydantic import ValidationError
 
 import catalog
 import db
 import gemini
 from config import CACHE_DIR, settings
-from models import GeminiScanPayload, ScanResponse, ScannedItem
+from models import GeminiScanPayload, ScanHistoryEntry, ScanResponse, ScannedItem, Source
 
 log = logging.getLogger("radar.scan")
 router = APIRouter(prefix="/scan", tags=["scan"])
 
 DEMO_SCAN_PATH = CACHE_DIR / "demo_scan.json"
+_VALID_SOURCES = set(get_args(Source))
 
 
 # ---------------------------------------------------------------------------
@@ -83,8 +84,8 @@ def enrich(raw_items: list[dict[str, Any]]) -> tuple[list[ScannedItem], list[Sca
         if not text:
             continue
 
-        brand = row.get("brand")
-        brand = str(brand).strip() if brand else None
+        raw_brand = row.get("brand")
+        brand = (str(raw_brand).strip() or None) if raw_brand is not None else None
         qty = _as_int(row.get("qty"))
         confidence = _as_float(row.get("confidence"), 0.5)
 
@@ -189,6 +190,26 @@ async def _persist(
         return None, None
 
 
+async def _read_upload_limited(file: UploadFile, max_bytes: int) -> bytes:
+    """Read an uploaded file in chunks and abort as soon as it exceeds max_bytes."""
+    chunks: list[bytes] = []
+    total = 0
+    chunk_size = 64 * 1024
+    while total <= max_bytes:
+        remaining = (max_bytes + 1) - total
+        chunk = await file.read(min(chunk_size, remaining))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail="Photo is too big. Please retake it.",
+            )
+    return b"".join(chunks)
+
+
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
@@ -197,18 +218,12 @@ async def scan_shelf(
     file: UploadFile = File(..., description="Shelf photo (already resized to 1280px)"),
     authorization: Optional[str] = Header(default=None),
 ) -> ScanResponse:
-    content = await file.read()
+    content = await _read_upload_limited(file, settings.max_upload_bytes)
 
     if not content:
         raise HTTPException(status_code=400, detail="That photo was empty. Try again.")
 
-    if len(content) > settings.max_upload_bytes:
-        raise HTTPException(
-            status_code=413,
-            detail="Photo is too big. Please retake it.",
-        )
-
-    mime_type = (file.content_type or "image/jpeg").split(";")[0].strip()
+    mime_type = (file.content_type or "image/jpeg").split(";")[0].strip().lower() or "image/jpeg"
     if not mime_type.startswith("image/"):
         raise HTTPException(status_code=415, detail="Please upload a photo (JPG or PNG).")
 
@@ -254,6 +269,64 @@ async def scan_shelf(
             "The rest of the flow works normally."
         ),
     )
+
+
+def _row_to_scan_history_entry(row: dict[str, Any]) -> ScanHistoryEntry:
+    """Hydrate a Supabase scans row into a ScanHistoryEntry."""
+    raw_detected = row.get("detected")
+    detected_list = raw_detected if isinstance(raw_detected, list) else []
+
+    items: list[ScannedItem] = []
+    raw_for_enrich: list[dict[str, Any]] = []
+    for entry in detected_list:
+        if not isinstance(entry, dict):
+            continue
+        if "catalog_id" in entry or "matched" in entry:
+            items.append(ScannedItem.model_validate(entry))
+        else:
+            raw_for_enrich.append(entry)
+
+    if raw_for_enrich:
+        matched, unmatched = enrich(raw_for_enrich)
+        items.extend(matched)
+        items.extend(unmatched)
+
+    raw_source = row.get("source")
+    source: Source = raw_source if raw_source in _VALID_SOURCES else "gemini"
+
+    return ScanHistoryEntry(
+        scan_id=str(row["id"]),
+        source=source,
+        image_url=row.get("image_url"),
+        items=items,
+        created_at=row.get("created_at"),
+    )
+
+
+@router.get("", response_model=list[ScanHistoryEntry], summary="List saved scans")
+async def list_scans(
+    limit: int = Query(default=20, ge=1, le=50),
+    authorization: Optional[str] = Header(default=None),
+) -> list[ScanHistoryEntry]:
+    token = _bearer(authorization)
+    if not token or not settings.has_supabase:
+        return []
+
+    user = await db.resolve_user(token)
+    if not user:
+        raise HTTPException(status_code=401, detail="Please log in again.")
+
+    try:
+        rows = await db.list_scans(user["id"], token, limit=limit)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("list_scans failed: %s", exc)
+        raise HTTPException(status_code=502, detail="Could not load scan history.") from exc
+
+    try:
+        return [_row_to_scan_history_entry(row) for row in rows]
+    except (ValidationError, KeyError, TypeError, ValueError) as exc:
+        log.warning("list_scans malformed payload: %s", exc)
+        raise HTTPException(status_code=502, detail="Could not load scan history.") from exc
 
 
 @router.get("/demo", response_model=ScanResponse, summary="The cached demo scan")

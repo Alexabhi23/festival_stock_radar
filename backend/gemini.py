@@ -39,7 +39,7 @@ SCAN_RESPONSE_SCHEMA: dict[str, Any] = {
                 "type": "OBJECT",
                 "properties": {
                     "item": {"type": "STRING"},
-                    "brand": {"type": "STRING", "nullable": True},
+                    "brand": {"type": "STRING"},
                     "qty": {"type": "INTEGER"},
                     "confidence": {"type": "NUMBER"},
                 },
@@ -115,6 +115,7 @@ async def _call(
     parts: list[dict[str, Any]],
     *,
     schema: Optional[dict[str, Any]] = None,
+    system_instruction: Optional[str] = None,
     temperature: float = 0.1,
     max_tokens: int = 2048,
     timeout: Optional[float] = None,
@@ -131,7 +132,7 @@ async def _call(
     if schema:
         generation_config["responseSchema"] = schema
 
-    payload = {
+    payload: dict[str, Any] = {
         "contents": [{"role": "user", "parts": parts}],
         "generationConfig": generation_config,
         "safetySettings": [
@@ -141,6 +142,8 @@ async def _call(
             {"category": "HARM_CATEGORY_DANGEROUS_CONTENT", "threshold": "BLOCK_ONLY_HIGH"},
         ],
     }
+    if system_instruction and system_instruction.strip():
+        payload["systemInstruction"] = {"parts": [{"text": system_instruction}]}
 
     try:
         async with httpx.AsyncClient(
@@ -148,18 +151,21 @@ async def _call(
         ) as client:
             response = await client.post(
                 _endpoint(),
-                params={"key": settings.gemini_api_key},
+                headers={"x-goog-api-key": settings.gemini_api_key},
                 json=payload,
             )
     except httpx.TimeoutException as exc:
         raise GeminiError("Gemini timed out") from exc
     except httpx.HTTPError as exc:
-        raise GeminiError(f"Could not reach Gemini: {exc}") from exc
+        raise GeminiError(f"Could not reach Gemini ({type(exc).__name__})") from exc
 
     if response.status_code != 200:
         raise GeminiError(f"Gemini HTTP {response.status_code}: {response.text[:300]}")
 
-    body = response.json()
+    try:
+        body = response.json()
+    except ValueError as exc:
+        raise GeminiError("Gemini returned non-JSON response") from exc
 
     candidates = body.get("candidates") or []
     if not candidates:
@@ -168,11 +174,15 @@ async def _call(
 
     candidate = candidates[0]
     finish = candidate.get("finishReason")
-    if finish and finish not in ("STOP", "MAX_TOKENS"):
+    if finish and finish != "STOP":
         raise GeminiError(f"Gemini stopped early: {finish}")
 
     parts_out = (candidate.get("content") or {}).get("parts") or []
-    text = "".join(part.get("text", "") for part in parts_out if isinstance(part, dict))
+    text = "".join(
+        part.get("text", "")
+        for part in parts_out
+        if isinstance(part, dict) and not part.get("thought")
+    )
     if not text.strip():
         raise GeminiError("Gemini returned no text")
 
@@ -184,6 +194,7 @@ async def vision_json(
     mime_type: str = "image/jpeg",
     prompt: str = SCAN_PROMPT,
     schema: Optional[dict[str, Any]] = SCAN_RESPONSE_SCHEMA,
+    timeout: Optional[float] = None,
 ) -> dict[str, Any]:
     """One vision attempt. Retry policy lives in the caller, where it is visible."""
     if not image_bytes:
@@ -198,7 +209,7 @@ async def vision_json(
             }
         },
     ]
-    text = await _call(parts, schema=schema, temperature=0.1, max_tokens=4096)
+    text = await _call(parts, schema=schema, temperature=0.1, max_tokens=4096, timeout=timeout)
     return _extract_json(text)
 
 
@@ -206,14 +217,16 @@ async def text_json(
     prompt: str,
     *,
     schema: Optional[dict[str, Any]] = None,
+    system_instruction: Optional[str] = None,
     temperature: float = 0.2,
     max_tokens: int = 4096,
     timeout: Optional[float] = None,
 ) -> dict[str, Any]:
-    """Text-only JSON call, used by the recommend fallback and the dataset builder."""
+    """Text-only JSON call, used by the recommend chain and the dataset builder."""
     text = await _call(
         [{"text": prompt}],
         schema=schema,
+        system_instruction=system_instruction,
         temperature=temperature,
         max_tokens=max_tokens,
         timeout=timeout,

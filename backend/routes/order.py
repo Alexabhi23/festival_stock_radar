@@ -18,15 +18,24 @@ from datetime import date as Date, datetime, timezone
 from typing import Optional
 
 import httpx
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Query
+from pydantic import ValidationError
 
 import catalog
 import db
 from config import settings
-from models import OrderItem, OrderRequest, OrderResponse
+from models import (
+    OrderItem,
+    OrderRequest,
+    OrderResponse,
+    OrderStatusUpdate,
+    Source,
+)
 
 log = logging.getLogger("radar.order")
 router = APIRouter(prefix="/order", tags=["order"])
+_VALID_SOURCES = {"adaption", "gemini", "rules", "demo_cache", "catalog"}
+_VALID_STATUSES = {"draft", "sent", "received", "cancelled"}
 
 
 def _bearer(authorization: Optional[str]) -> Optional[str]:
@@ -115,6 +124,12 @@ async def create_order(
     order_id: Optional[str] = None
     persisted = False
     note: Optional[str] = None
+    status = "draft"
+    created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    raw_source: Source = (
+        request.source if request.source in _VALID_SOURCES else "rules"  # type: ignore[assignment]
+    )
 
     token = _bearer(authorization)
     if token and settings.has_supabase:
@@ -131,12 +146,12 @@ async def create_order(
                     total_buy=total_buy,
                     exp_revenue=exp_revenue,
                     festival=festival.name if festival else None,
-                    source=request.source if request.source in {
-                        "adaption", "gemini", "rules", "demo_cache", "catalog"
-                    } else "rules",
+                    source=raw_source,
                 )
                 if saved:
                     order_id = saved["id"]
+                    status = saved.get("status") or status
+                    created_at = saved.get("created_at") or created_at
                     persisted = True
         except Exception as exc:  # noqa: BLE001 - a save failure must not lose the order
             log.warning("order not persisted: %s", exc)
@@ -155,21 +170,36 @@ async def create_order(
         total_buy=total_buy,
         exp_revenue=exp_revenue,
         exp_profit=exp_profit,
-        status="draft",
-        created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        festival=request.festival or (festival.name if festival else None),
+        source=raw_source,
+        status=status,
+        created_at=created_at,
         persisted=persisted,
         note=note,
     )
 
 
-# ---------------------------------------------------------------------------
-# GET /order/{id}
-# ---------------------------------------------------------------------------
-@router.get("/{order_id}", response_model=OrderResponse, summary="Re-open a saved order")
-async def get_order(
-    order_id: str,
-    authorization: Optional[str] = Header(default=None),
-) -> OrderResponse:
+def _row_to_order_response(row: dict) -> OrderResponse:
+    items = [OrderItem.model_validate(entry) for entry in row.get("items") or []]
+    raw_source = row.get("source")
+    source: Optional[Source] = raw_source if raw_source in _VALID_SOURCES else None  # type: ignore[assignment]
+    raw_status = row.get("status")
+    status = raw_status if raw_status in _VALID_STATUSES else "draft"
+    return OrderResponse(
+        order_id=str(row["id"]),
+        items=items,
+        total_buy=float(row.get("total_buy") or 0),
+        exp_revenue=float(row.get("exp_revenue") or 0),
+        exp_profit=float(row.get("exp_profit") or 0),
+        festival=row.get("festival"),
+        source=source,
+        status=status,  # type: ignore[arg-type]
+        created_at=row.get("created_at"),
+        persisted=True,
+    )
+
+
+async def _require_order_user(authorization: Optional[str]) -> tuple[str, dict]:
     token = _bearer(authorization)
     if not token or not settings.has_supabase:
         raise HTTPException(status_code=404, detail="This order was not saved.")
@@ -177,33 +207,106 @@ async def get_order(
     user = await db.resolve_user(token)
     if not user:
         raise HTTPException(status_code=401, detail="Please log in again.")
+    return token, user
+
+
+# ---------------------------------------------------------------------------
+# GET /order
+# ---------------------------------------------------------------------------
+@router.get("", response_model=list[OrderResponse], summary="List saved orders")
+async def list_orders(
+    limit: int = Query(default=20, ge=1, le=50),
+    authorization: Optional[str] = Header(default=None),
+) -> list[OrderResponse]:
+    token = _bearer(authorization)
+    if not token or not settings.has_supabase:
+        return []
+
+    user = await db.resolve_user(token)
+    if not user:
+        raise HTTPException(status_code=401, detail="Please log in again.")
 
     try:
+        rows = await db.list_orders(user["id"], token, limit=limit)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("list_orders failed: %s", exc)
+        raise HTTPException(status_code=502, detail="Could not load order history.") from exc
+
+    try:
+        return [_row_to_order_response(row) for row in rows]
+    except (ValidationError, KeyError, TypeError, ValueError) as exc:
+        log.warning("list_orders malformed payload: %s", exc)
+        raise HTTPException(status_code=502, detail="Could not load order history.") from exc
+
+
+# ---------------------------------------------------------------------------
+# GET /order/{id}
+# ---------------------------------------------------------------------------
+@router.get("/{order_id}", response_model=OrderResponse, summary="Re-open a saved order")
+async def get_order(
+    order_id: uuid.UUID,
+    authorization: Optional[str] = Header(default=None),
+) -> OrderResponse:
+    token, _user = await _require_order_user(authorization)
+
+    try:
+        headers = db._headers(token)
         async with httpx.AsyncClient(timeout=15.0) as client:
             response = await client.get(
                 f"{settings.supabase_url}/rest/v1/orders?id=eq.{order_id}&select=*&limit=1",
-                headers={
-                    "apikey": settings.supabase_anon_key or settings.supabase_service_key,
-                    "Authorization": f"Bearer {token}",
-                },
+                headers=headers,
             )
     except Exception as exc:  # noqa: BLE001
         log.warning("get_order failed: %s", exc)
         raise HTTPException(status_code=502, detail="Could not load that order.") from exc
 
-    if response.status_code != 200 or not response.json():
+    if response.status_code != 200:
         raise HTTPException(status_code=404, detail="Order not found.")
 
-    row = response.json()[0]
-    items = [OrderItem.model_validate(entry) for entry in row.get("items") or []]
+    try:
+        rows = response.json()
+    except ValueError as exc:
+        log.warning("get_order non-JSON response: %s", exc)
+        raise HTTPException(status_code=502, detail="Could not load that order.") from exc
 
-    return OrderResponse(
-        order_id=row["id"],
-        items=items,
-        total_buy=float(row.get("total_buy") or 0),
-        exp_revenue=float(row.get("exp_revenue") or 0),
-        exp_profit=float(row.get("exp_profit") or 0),
-        status=row.get("status") or "draft",
-        created_at=row.get("created_at"),
-        persisted=True,
-    )
+    if not isinstance(rows, list):
+        raise HTTPException(status_code=502, detail="Could not load that order.")
+    if not rows:
+        raise HTTPException(status_code=404, detail="Order not found.")
+
+    row = rows[0]
+    if not isinstance(row, dict):
+        raise HTTPException(status_code=502, detail="Could not load that order.")
+
+    try:
+        return _row_to_order_response(row)
+    except (ValidationError, KeyError, TypeError, ValueError) as exc:
+        log.warning("get_order malformed payload: %s", exc)
+        raise HTTPException(status_code=502, detail="Could not load that order.") from exc
+
+
+# ---------------------------------------------------------------------------
+# PATCH /order/{id}/status
+# ---------------------------------------------------------------------------
+@router.patch("/{order_id}/status", response_model=OrderResponse, summary="Update order status")
+async def update_order_status(
+    order_id: uuid.UUID,
+    body: OrderStatusUpdate,
+    authorization: Optional[str] = Header(default=None),
+) -> OrderResponse:
+    token, user = await _require_order_user(authorization)
+
+    try:
+        updated = await db.update_order_status(str(order_id), user["id"], token, body.status)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("update_order_status failed: %s", exc)
+        raise HTTPException(status_code=502, detail="Could not update order status.") from exc
+
+    if not updated:
+        raise HTTPException(status_code=404, detail="Order not found.")
+
+    try:
+        return _row_to_order_response(updated)
+    except (ValidationError, KeyError, TypeError, ValueError) as exc:
+        log.warning("update_order_status malformed payload: %s", exc)
+        raise HTTPException(status_code=502, detail="Could not update order status.") from exc
